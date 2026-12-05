@@ -3,11 +3,11 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
-import authAxiosInstance from "@/utils/authAxiosInstance";
+import axiosInstance from "@/utils/axiosInstance";
 import { useUser } from "@/hooks/useUser";
 import StatsCard from "@/shared/components/cards/stat.card";
 import QuickActionCard from "@/shared/components/cards/quick.action.card";
@@ -33,6 +33,7 @@ import {
   Eye,
   EyeOff,
 } from "lucide-react";
+import OrderTable from "@/shared/components/tables/order-tables";
 
 const profileNavItems = [
   { label: "Profile", icon: UserRound },
@@ -44,11 +45,6 @@ const profileNavItems = [
   { label: "Log Out", icon: LogOut },
 ];
 
-const orderStats = [
-  { title: "Total Orders", count: 24, icon: ShoppingBag },
-  { title: "Processing Orders", count: 8, icon: Clock },
-  { title: "Completed Orders", count: 16, icon: CheckCircle },
-];
 
 const quickActions = [
   {
@@ -121,10 +117,32 @@ const Page = () => {
       confirmPassword: "",
     },
   });
+const {
+  data: orders = [],
+  isLoading: ordersLoading,
+  isError: ordersError,
+  refetch: refetchOrders,
+} = useQuery({
+  queryKey: ["user-orders"],
+  queryFn: async () => {
+    const response = await axiosInstance.get("/order/get-user-orders");
+    return response.data.orders;
+  },
+});
+
+  const totalOrders = orders.length;
+  const processingOrders = orders.filter((order:any) => order.deliveryStatus !== "Cancelled" && order.deliveryStatus !=="Delivered").length;
+  const completedOrders = orders.filter((order:any) =>  order.deliveryStatus ==="Delivered").length;
+  
+  const orderStats = [
+  { title: "Total Orders", value: totalOrders, icon: ShoppingBag },
+  { title: "Processing Orders", value: processingOrders, icon: Clock },
+  { title: "Completed Orders", value: completedOrders, icon: CheckCircle },
+];
 
   const updatePasswordMutation = useMutation({
     mutationFn: async (data: PasswordFormValues) => {
-      const response = await authAxiosInstance.patch(
+      const response = await axiosInstance.patch(
         "/update-user-password",
         data,
       );
@@ -137,7 +155,7 @@ const Page = () => {
 
   const logoutMutation = useMutation({
     mutationFn: async () => {
-      const response = await authAxiosInstance.post("/logout");
+      const response = await axiosInstance.post("/logout");
       return response.data;
     },
     onSuccess: async() => {
@@ -184,7 +202,7 @@ const Page = () => {
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
         {orderStats.map((stat) => (
-          <StatsCard key={stat.title} {...stat} />
+          <StatsCard title={stat.title} count={stat.value} icon={stat.icon}/>
         ))}
       </div>
 
@@ -288,8 +306,14 @@ const Page = () => {
             </div>
           )}
 
-          {activeTab === "My Orders" && <div>My Orders Content</div>}
-
+{activeTab === "My Orders" && (
+  <OrderTable
+    orders={orders}
+    isLoading={ordersLoading}
+    isError={ordersError}
+    onRetry={refetchOrders}
+  />
+)}
           {activeTab === "Inbox" && <div>Inbox Content</div>}
 
           {activeTab === "Notifications" && <div>Notifications Content</div>}

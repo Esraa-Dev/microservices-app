@@ -4,7 +4,7 @@ import { useEffect, useState, Suspense } from 'react';
 import { useSearchParams, useRouter } from 'next/navigation';
 import { Appearance, loadStripe } from '@stripe/stripe-js';
 import { Elements } from '@stripe/react-stripe-js';
-import authAxiosInstance from '@/utils/authAxiosInstance';
+import axiosInstance from '@/utils/axiosInstance';
 import toast from 'react-hot-toast';
 import { Loader2 } from 'lucide-react';
 import CheckoutForm from '@/shared/components/checkout/checkout-form';
@@ -35,7 +35,7 @@ const CheckoutContent = () => {
 
     const fetchPaymentSession = async () => {
       try {
-        const res = await authAxiosInstance.get(
+        const res = await axiosInstance.get(
           `/order/verify-payment-session?sessionId=${sessionId}`,
         );
         const sessionData = res.data.data;
@@ -46,7 +46,7 @@ const CheckoutContent = () => {
         const totalAmount = sessionData.totalAmount;
         const sellerStripeAccountId = sessionData.sellerData?.[0]?.stripeId;
 
-        const intentRes = await authAxiosInstance.post(
+        const intentRes = await axiosInstance.post(
           '/order/create-payment-intent',
           {
             amount: totalAmount,

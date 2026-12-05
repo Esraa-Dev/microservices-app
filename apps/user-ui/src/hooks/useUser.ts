@@ -1,13 +1,13 @@
 
 "use client";
 
-import authAxiosInstance from "@/utils/authAxiosInstance";
+import axiosInstance from "@/utils/axiosInstance";
 import { useQuery } from "@tanstack/react-query";
 import axios from "axios";
 
 const fetchUser = async () => {
   try {
-    const response = await authAxiosInstance.get(
+    const response = await axiosInstance.get(
       "/logged-in-user"
     );
 

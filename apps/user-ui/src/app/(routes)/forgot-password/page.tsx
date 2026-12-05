@@ -1,5 +1,5 @@
 'use client';
-import authAxiosInstance from '@/utils/authAxiosInstance';
+import axiosInstance from '@/utils/axiosInstance';
 import { useMutation } from '@tanstack/react-query';
 import { AxiosError } from 'axios';
 import { Eye, EyeOff } from 'lucide-react';
@@ -64,7 +64,7 @@ const ForgotPassword = () => {
 
   const requestOtpMutation = useMutation({
     mutationFn: async ({ email }: { email: string }) => {
-      const res = await authAxiosInstance.post('/forgot-password-user', { email });
+      const res = await axiosInstance.post('/forgot-password-user', { email });
       return res.data;
     },
 
@@ -86,7 +86,7 @@ const ForgotPassword = () => {
   const verifyOtpMutation = useMutation({
     mutationFn: async () => {
       if (!userEmail) return;
-      const res = await authAxiosInstance.post( '/verify-forgot-password-user',
+      const res = await axiosInstance.post( '/verify-forgot-password-user',
         {
           email: userEmail,
           otp: otp.join(''),
@@ -111,7 +111,7 @@ const ForgotPassword = () => {
   const resetPasswordMutation = useMutation({
     mutationFn: async ({ password }: { password: string }) => {
       if (!password) return;
-      const res = await authAxiosInstance.post(
+      const res = await axiosInstance.post(
         '/reset-password-user',
         {
           email: userEmail,

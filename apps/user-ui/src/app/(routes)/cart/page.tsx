@@ -24,7 +24,6 @@ import { useUser } from '@/hooks/useUser';
 import useLocationTracking from '@/hooks/useLocationTracking';
 import useDeviceTracking from '@/hooks/useDeviceTracking';
 import { useQuery } from '@tanstack/react-query';
-import authAxiosInstance from '@/utils/authAxiosInstance';
 import axiosInstance from '@/utils/axiosInstance';
 import toast from 'react-hot-toast';
 import { useRouter } from 'next/navigation';
@@ -106,7 +105,7 @@ const CartPage = () => {
   } = useQuery({
     queryKey: ['user-addresses'],
     queryFn: async () => {
-      const response = await authAxiosInstance.get('/get-addresses');
+      const response = await axiosInstance.get('/get-addresses');
       return response.data.addresses;
     },
   });

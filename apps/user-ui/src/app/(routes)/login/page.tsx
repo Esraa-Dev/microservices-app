@@ -10,7 +10,7 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import { Eye, EyeOff } from 'lucide-react';
 import {AxiosError} from 'axios';
 import { useMutation } from '@tanstack/react-query';
-import authAxiosInstance from './../../../utils/authAxiosInstance';
+import axiosInstance from './../../../utils/axiosInstance';
 import { useQueryClient } from "@tanstack/react-query";
 const Login = () => {
   const [passwordVisible, setPasswordVisible] = useState(false);
@@ -26,7 +26,7 @@ const Login = () => {
 
   const loginMutation = useMutation({
   mutationFn: async (data: FormData) => {
-    const res = await authAxiosInstance.post('/login-user',
+    const res = await axiosInstance.post('/login-user',
       data
     );
 

@@ -7,7 +7,7 @@ import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { MapPin, Plus, Trash2, X } from "lucide-react";
-import authAxiosInstance from "@/utils/authAxiosInstance";
+import axiosInstance from "@/utils/axiosInstance";
 
 const addressSchema = z.object({
   label: z.enum(["Home", "Work", "Other"]),
@@ -66,14 +66,14 @@ const ShippingAddress = () => {
   } = useQuery<AddressesResponse>({
     queryKey: ["user-addresses"],
     queryFn: async () => {
-      const response = await authAxiosInstance.get("/get-addresses");
+      const response = await axiosInstance.get("/get-addresses");
       return response.data;
     },
   });
 
   const addAddressMutation = useMutation({
     mutationFn: async (addressData: AddressFormValues) => {
-      const response = await authAxiosInstance.post(
+      const response = await axiosInstance.post(
         "/add-address",
         addressData,
       );
@@ -89,7 +89,7 @@ const ShippingAddress = () => {
 
   const deleteAddressMutation = useMutation({
     mutationFn: async (addressId: string) => {
-      const response = await authAxiosInstance.delete(
+      const response = await axiosInstance.delete(
         `/delete-address/${addressId}`,
       );
       return response.data;

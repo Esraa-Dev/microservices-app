@@ -1,11 +1,15 @@
-import axios, { AxiosError, InternalAxiosRequestConfig } from 'axios';
+import axios, {
+  AxiosError,
+  InternalAxiosRequestConfig,
+} from 'axios';
+
+const BASE_URL = process.env.NEXT_PUBLIC_API_GATEWAY_URL;
 
 let isRefreshing = false;
-
 let refreshSubscribers: (() => void)[] = [];
 
 const handleLogout = () => {
-  if (window.location.pathname !== '/login') {
+  if (typeof window !== 'undefined' && window.location.pathname !== '/login') {
     window.location.href = '/login';
   }
 };
@@ -20,54 +24,75 @@ const onRefreshSuccess = () => {
 };
 
 const axiosInstance = axios.create({
-  baseURL: 'http://localhost:6002/api',
+  baseURL: BASE_URL,
   withCredentials: true,
+  headers: {
+    'Content-Type': 'application/json',
+  },
 });
 
 axiosInstance.interceptors.response.use(
-  (response) => {
-    return response;
-  },
-
+  (response) => response,
   async (error: AxiosError) => {
-    const originalRequest =
-      error.config as InternalAxiosRequestConfig & {
-        _retry?: boolean;
-      };
+    const originalRequest = error.config as InternalAxiosRequestConfig & {
+      _retry?: boolean;
+    };
 
-    if (error.response?.status === 401 && !originalRequest._retry) {
-      originalRequest._retry = true;
-
-      if (isRefreshing) {
-        return new Promise((resolve) => {
-          subscribeTokenRefresh(() => {
-            resolve(axiosInstance(originalRequest));
-          });
-        });
-      }
-
-      isRefreshing = true;
-
-      try {
-        await axiosInstance.post('http://localhost:6001/api/refresh-token');
-
-        isRefreshing = false;
-
-        onRefreshSuccess();
-
-        return axiosInstance(originalRequest);
-      } catch (refreshError) {
-        isRefreshing = false;
-        refreshSubscribers = [];
-
-        handleLogout();
-
-        return Promise.reject(refreshError);
-      }
+    if (
+      error.response?.status !== 401 ||
+      !originalRequest ||
+      originalRequest._retry
+    ) {
+      return Promise.reject(error);
     }
 
-    return Promise.reject(error);
-  },
+    const pathname = new URL(
+      originalRequest.url ?? '',
+      `${BASE_URL}/`
+    ).pathname;
+
+    const excludedEndpoints = [
+      '/login-user',
+      '/register-user',
+      '/signup-user',
+      '/verify-user',
+      '/logged-in-user',
+      '/refresh-token',
+    ];
+
+    if (
+      excludedEndpoints.some((endpoint) => pathname.endsWith(endpoint))
+    ) {
+      return Promise.reject(error);
+    }
+
+    originalRequest._retry = true;
+
+    if (isRefreshing) {
+      return new Promise((resolve) => {
+        subscribeTokenRefresh(() => {
+          resolve(axiosInstance(originalRequest));
+        });
+      });
+    }
+
+    isRefreshing = true;
+
+    try {
+      await axiosInstance.post('/refresh-token');
+
+      isRefreshing = false;
+      onRefreshSuccess();
+
+      return axiosInstance(originalRequest);
+    } catch (refreshError) {
+      isRefreshing = false;
+      refreshSubscribers = [];
+      handleLogout();
+
+      return Promise.reject(refreshError);
+    }
+  }
 );
 
 export default axiosInstance;

@@ -478,6 +478,7 @@ export const verifyPaymentSession = async (
     return next(error);
   }
 };
+
 export const getSellerOrder = async (
   req: Request,
   res: Response,
@@ -527,7 +528,6 @@ export const getSellerOrder = async (
     return next(error);
   }
 };
-
 
 export const getOrderDetails=async(req:Request,res:Response,next:NextFunction)=>{
 try{
@@ -586,6 +586,39 @@ const items=order.items.map(item=>({
     });
 }
 catch (error) {
+    return next(error);
+  }
+};
+
+export const getUserOrders = async (
+  req: Request,
+  res: Response,
+  next: NextFunction
+) => {
+  try {
+    const userId = req.user?.id;
+
+    if (!userId) {
+      throw new ValidationError('User Not Found');
+    }
+
+    const orders = await prisma.orders.findMany({
+      where: {
+        userId,
+      },
+      include: {
+        items: true
+        },
+      orderBy: {
+        createdAt: 'desc',
+      },
+    });
+
+    return res.status(200).json({
+      success: true,
+      orders,
+    });
+  } catch (error) {
     return next(error);
   }
 };

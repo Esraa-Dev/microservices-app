@@ -11,7 +11,7 @@ import { Eye, EyeOff } from 'lucide-react';
 import axios from 'axios';
 import { useMutation } from '@tanstack/react-query';
 import { toast } from 'react-hot-toast';
-import authAxiosInstance from '@/utils/authAxiosInstance';
+import axiosInstance from '@/utils/axiosInstance';
 
 const Signup = () => {
   const [passwordVisible, setPasswordVisible] = useState(false);
@@ -54,7 +54,7 @@ const Signup = () => {
 
   const signupMutation = useMutation({
     mutationFn: async (data: FormData) => {
-      const res = await authAxiosInstance.post('/user-registration', data);
+      const res = await axiosInstance.post('/user-registration', data);
       return res.data;
     },
 
@@ -80,7 +80,7 @@ const Signup = () => {
         throw new Error('User data is missing');
       }
 
-      const res = await authAxiosInstance.post('/verify-user', {
+      const res = await axiosInstance.post('/verify-user', {
           ...userData,
           otp: otp.join(''),
         },

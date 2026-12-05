@@ -37,9 +37,9 @@ app.get("/gateway-health", (req, res) => {
   res.send({ message: "Welcome to api-gateway!" });
 });
 
-// Proxy routes
-app.use("/", proxy("http://localhost:6001")); // Auth Service
-app.use("/product", proxy("http://localhost:6002")); // Product Service
+app.use('/product', proxy('http://localhost:6002'));
+app.use('/order', proxy('http://localhost:6003'));
+app.use('/', proxy('http://localhost:6001'));
 
 const port = process.env.PORT || 8080;
 const server = app.listen(port, () => {
