@@ -41,7 +41,7 @@ const CartPage = () => {
 
   const [couponCode, setCouponCode] = useState('');
   const [selectedAddressId, setSelectedAddressId] = useState('');
-  const [paymentMethod, setPaymentMethod] = useState('online');
+  const [paymentMethod, setPaymentMethod] = useState<'online' | 'cash_on_delivery'>('online');
 
   const shippingFee = cart.length > 0 ? 5 : 0;
   const discountAmount = 0;
@@ -49,17 +49,43 @@ const CartPage = () => {
   const subtotal = cart.reduce((acc, product) => {
     return acc + product.sale_price * (product.quantity ?? 1);
   }, 0);
-  const createPaymentSession = async () => {
+
+  const totalQuantity = cart.reduce((acc, product) => {
+    return acc + (product.quantity ?? 1);
+  }, 0);
+
+  const total = subtotal - discountAmount + shippingFee;
+
+  const handleCheckout = async () => {
+    if (!selectedAddressId) {
+      toast.error('Please select a shipping address');
+      return;
+    }
+
     setLoading(true);
     try {
-      const res = await axiosInstance.post(
-        '/order/api/create-payment-session',
-        {
+      if (paymentMethod === 'cash_on_delivery') {
+        const res = await axiosInstance.post('/order/create-cod-order', {
           cart,
           shippingAddressId: selectedAddressId,
           coupon: couponCode,
-        },
-      );
+          paymentMethod: 'cash_on_delivery',
+        });
+
+        const orderId = res.data?.orderId ?? res.data?.order?.id ?? '';
+        toast.success('Order placed with Cash on Delivery');
+        router.push(
+          orderId ? `/order-success?orderId=${orderId}` : '/order-success',
+        );
+        return;
+      }
+
+      const res = await axiosInstance.post('/order/create-payment-session', {
+        cart,
+        shippingAddressId: selectedAddressId,
+        coupon: couponCode,
+        paymentMethod: 'online',
+      });
       const sessionId = res.data.sessionId;
       router.push(`/checkout?sessionId=${sessionId}`);
     } catch (error) {
@@ -68,11 +94,6 @@ const CartPage = () => {
       setLoading(false);
     }
   };
-  const totalQuantity = cart.reduce((acc, product) => {
-    return acc + (product.quantity ?? 1);
-  }, 0);
-
-  const total = subtotal - discountAmount + shippingFee;
 
   const increaseQuantity = (productId: string) => {
     const product = cart.find((item) => item.id === productId);
@@ -116,9 +137,11 @@ const CartPage = () => {
         (address: any) => address.isDefault,
       );
 
-      setSelectedAddressId(defaultAddress?.id);
+      setSelectedAddressId(defaultAddress?.id ?? addresses[0]?.id ?? '');
     }
   }, [addresses, selectedAddressId]);
+
+  const isCod = paymentMethod === 'cash_on_delivery';
 
   return (
     <main className="min-h-screen bg-background">
@@ -471,7 +494,11 @@ const CartPage = () => {
                   <select
                     id="payment-method"
                     value={paymentMethod}
-                    onChange={(e) => setPaymentMethod(e.target.value)}
+                    onChange={(e) =>
+                      setPaymentMethod(
+                        e.target.value as 'online' | 'cash_on_delivery',
+                      )
+                    }
                     className="h-11 w-full cursor-pointer rounded-lg border border-border bg-white px-3 text-sm text-primary-text outline-none focus:border-primary"
                   >
                     <option value="online">Online Payment</option>
@@ -496,19 +523,27 @@ const CartPage = () => {
 
                 <button
                   type="button"
-                  onClick={createPaymentSession}
+                  onClick={handleCheckout}
                   disabled={loading || !selectedAddressId}
-                  className="flex h-12 w-full items-center justify-center gap-2 rounded-lg bg-primary px-4 text-sm font-semibold text-white transition hover:brightness-95 disabled:cursor-not-allowed disabled:opacity-50"
+                  className="flex h-12 w-full items-center justify-center gap-2 rounded-lg bg-primary px-4 text-sm font-semibold text-white transition cursor-pointer hover:brightness-95 disabled:cursor-not-allowed disabled:opacity-50"
                 >
-                  {loading && <Loader2 className="animate-spin w-5 h-5" />}
+                  {loading && <Loader2 className="h-5 w-5 animate-spin" />}
                   <span>
-                    {loading ? 'Redirecting...' : 'Proceed to Checkout'}
+                    {loading
+                      ? isCod
+                        ? 'Placing Order...'
+                        : 'Redirecting...'
+                      : isCod
+                        ? 'Place COD Order'
+                        : 'Proceed to Checkout'}
                   </span>
                   {!loading && <ArrowRight size={17} />}
                 </button>
 
                 <p className="mt-2 text-center text-xs text-muted-text">
-                  Checkout integration pending
+                  {isCod
+                    ? 'Pay in cash when your order arrives'
+                    : 'Secure online payment via Stripe'}
                 </p>
               </div>
 

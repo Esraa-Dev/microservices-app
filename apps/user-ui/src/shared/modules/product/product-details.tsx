@@ -1,7 +1,8 @@
-
 'use client';
 
 import { useEffect, useState } from 'react';
+import { useRouter } from 'next/navigation';
+import Link from 'next/link';
 import {
   Heart,
   Truck,
@@ -24,31 +25,29 @@ import { useStore } from '@/store';
 import { useUser } from '@/hooks/useUser';
 import useLocationTracking from '@/hooks/useLocationTracking';
 import useDeviceTracking from '@/hooks/useDeviceTracking';
-import Link from 'next/link';
 import ProductCard from '@/shared/components/cards/product-card';
 import axiosInstance from '@/utils/axiosInstance';
 
 export default function ProductDetails({ productInfo }: any) {
+  const router = useRouter();
   const [selectedImage, setSelectedImage] = useState(0);
   const [selectedSize, setSelectedSize] = useState(productInfo?.sizes?.[0] ?? '');
   const [selectedColor, setSelectedColor] = useState(productInfo?.colors?.[0] ?? '');
   const [quantity, setQuantity] = useState(1);
+  const [isChatLoading, setIsChatLoading] = useState(false);
 
   const wishlist = useStore((state: any) => state.wishlist);
   const removeFromWishlist = useStore((state: any) => state.removeFromWishlist);
-  const addTowishlist = useStore((state: any) => state.addToWishlist);
+  const addToWishlist = useStore((state: any) => state.addToWishlist);
   const cart = useStore((state: any) => state.cart);
   const addToCart = useStore((state: any) => state.addToCart);
-
-  const isInWishlist = wishlist.some((item: any) => item.id === productInfo.id);
-  const isInCart = cart.some((item: any) => item.id === productInfo.id);
 
   const { user } = useUser();
   const location = useLocationTracking();
   const deviceInfo = useDeviceTracking();
 
   const [recomandedProduct, setRecomandedProduct] = useState<any[]>([]);
-  const [priceRange] = useState([productInfo.sale_price, 1199]);
+  const [priceRange] = useState([productInfo?.sale_price ?? 0, 1199]);
 
   const images = productInfo?.images ?? [];
   const stock = productInfo?.stock ?? 0;
@@ -65,7 +64,7 @@ export default function ProductDetails({ productInfo }: any) {
           `/products/get-filtered-products?${query.toString()}`
         );
 
-        setRecomandedProduct(res.data.products);
+        setRecomandedProduct(res.data.products ?? []);
       } catch (error) {
         console.error('Error fetching filtered products:', error);
       }
@@ -74,11 +73,18 @@ export default function ProductDetails({ productInfo }: any) {
     fetchFilteredProducts();
   }, [priceRange]);
 
+  if (!productInfo) {
+    return null;
+  }
+
+  const isInWishlist = wishlist.some((item: any) => item.id === productInfo.id);
+  const isInCart = cart.some((item: any) => item.id === productInfo.id);
+
   const handleWishlist = () => {
     if (isInWishlist) {
       removeFromWishlist(productInfo.id, user, location, deviceInfo);
     } else {
-      addTowishlist(
+      addToWishlist(
         {
           ...productInfo,
           quantity,
@@ -93,34 +99,83 @@ export default function ProductDetails({ productInfo }: any) {
   };
 
   const handlePreviousImage = () => {
+    if (images.length === 0) return;
     setSelectedImage((prev) => (prev === 0 ? images.length - 1 : prev - 1));
   };
 
   const handleNextImage = () => {
+    if (images.length === 0) return;
     setSelectedImage((prev) => (prev + 1) % images.length);
+  };
+
+  const handleChat = async () => {
+    if (isChatLoading) return;
+    setIsChatLoading(true);
+
+    try {
+      const sellerId = productInfo?.shop?.sellerId;
+      const res = await axiosInstance.post(
+        '/chatting/create-user-conversation-group',
+        { sellerId }
+      );
+
+      const conversationId =
+        res.data?.conversation?.id ?? res.data?.conversationId;
+
+      if (conversationId) {
+        router.push(`/inbox?conversationId=${conversationId}`);
+      }
+    } catch (error) {
+      console.error('Error starting chat:', error);
+    } finally {
+      setIsChatLoading(false);
+    }
   };
 
   return (
     <section className="page-container py-8">
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-[1.05fr_1fr_0.85fr]">
-        <div className="min-w-0">
-          <div className="relative flex aspect-square items-center justify-center overflow-hidden rounded-2xl border border-border bg-surface">
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1.05fr)_minmax(0,1fr)_minmax(0,0.85fr)]">
+        {/* LEFT: IMAGE & THUMBNAILS */}
+        <div className="min-w-0 space-y-3">
+          <div className="relative flex aspect-square w-full items-center justify-center overflow-hidden rounded-2xl border border-border bg-surface">
             {images.length > 0 && (
               <Zoom>
                 <img
                   key={images[selectedImage]?.url}
                   src={images[selectedImage]?.url}
                   alt={productInfo?.title || 'Product image'}
-                  className="h-full w-full cursor-zoom-in object-contain"
+                  className="h-full w-full cursor-zoom-in object-contain p-4"
                 />
               </Zoom>
+            )}
+
+            {images.length > 1 && (
+              <>
+                <button
+                  type="button"
+                  onClick={handlePreviousImage}
+                  aria-label="Previous image"
+                  className="absolute left-3 top-1/2 z-10 flex size-9 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full border border-border bg-background/90 text-primary-text shadow-sm transition hover:border-primary hover:text-primary"
+                >
+                  <ChevronLeft size={18} />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleNextImage}
+                  aria-label="Next image"
+                  className="absolute right-3 top-1/2 z-10 flex size-9 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full border border-border bg-background/90 text-primary-text shadow-sm transition hover:border-primary hover:text-primary"
+                >
+                  <ChevronRight size={18} />
+                </button>
+              </>
             )}
 
             <button
               type="button"
               aria-label="Toggle favorite"
               onClick={handleWishlist}
-              className="absolute right-4 top-4 z-10 flex size-10 items-center justify-center rounded-full bg-background shadow-sm cursor-pointer"
+              className="absolute right-4 top-4 z-10 flex size-10 cursor-pointer items-center justify-center rounded-full bg-background shadow-sm"
             >
               <Heart
                 size={20}
@@ -130,51 +185,32 @@ export default function ProductDetails({ productInfo }: any) {
             </button>
           </div>
 
-          <div className="mt-4 flex items-center gap-3">
-            <button
-              type="button"
-              disabled={selectedImage === 0 || images.length <= 1}
-              onClick={handlePreviousImage}
-              aria-label="Previous image"
-              className="flex size-8 shrink-0 items-center justify-center rounded-full border border-border hover:bg-surface disabled:opacity-40"
-            >
-              <ChevronLeft size={18} />
-            </button>
-
-            {images.map((image: any, index: number) => (
-              <button
-                key={image.url}
-                type="button"
-                onClick={() => setSelectedImage(index)}
-                aria-label={`View image ${index + 1}`}
-                className={`size-16 shrink-0 overflow-hidden rounded-lg border-2 bg-surface p-1 sm:size-20 ${
-                  selectedImage === index ? 'border-primary' : 'border-border'
-                }`}
-              >
-                <img
-                  src={image.url}
-                  alt={`Product view ${index + 1}`}
-                  className="h-full w-full object-contain"
-                />
-              </button>
-            ))}
-
-            <button
-              type="button"
-              disabled={selectedImage === images.length - 1 || images.length <= 1}
-              onClick={handleNextImage}
-              aria-label="Next image"
-              className="flex size-8 shrink-0 items-center justify-center rounded-full border border-border hover:bg-surface disabled:opacity-40"
-            >
-              <ChevronRight size={18} />
-            </button>
-
-            <span className="text-sm text-muted-foreground">
-              {images.length > 0 ? selectedImage + 1 : 0} / {images.length}
-            </span>
-          </div>
+          {images.length > 1 && (
+            <div className="grid w-full grid-cols-4 gap-2 sm:grid-cols-5">
+              {images.map((image: any, index: number) => (
+                <button
+                  key={image.id ?? `${image.url}-${index}`}
+                  type="button"
+                  onClick={() => setSelectedImage(index)}
+                  aria-label={`View image ${index + 1}`}
+                  className={`aspect-square w-full cursor-pointer overflow-hidden rounded-lg border-2 bg-surface p-1 transition ${
+                    selectedImage === index
+                      ? 'border-primary ring-2 ring-primary/15'
+                      : 'border-border hover:border-primary/50'
+                  }`}
+                >
+                  <img
+                    src={image.url}
+                    alt={`Product view ${index + 1}`}
+                    className="h-full w-full object-contain"
+                  />
+                </button>
+              ))}
+            </div>
+          )}
         </div>
 
+        {/* MIDDLE: DETAILS */}
         <div className="min-w-0 space-y-5">
           <div>
             <p className="mb-2 text-sm text-secondary-text">
@@ -209,7 +245,7 @@ export default function ProductDetails({ productInfo }: any) {
                   key={size}
                   type="button"
                   onClick={() => setSelectedSize(size)}
-                  className={`min-w-11 rounded-lg border px-3 py-2 text-sm transition ${
+                  className={`min-w-11 cursor-pointer rounded-lg border px-3 py-2 text-sm transition ${
                     selectedSize === size
                       ? 'border-primary bg-primary text-white'
                       : 'border-border hover:border-primary'
@@ -232,7 +268,7 @@ export default function ProductDetails({ productInfo }: any) {
                   aria-label={`Select color ${color}`}
                   aria-pressed={selectedColor === color}
                   style={{ backgroundColor: color }}
-                  className={`size-11 rounded-lg border-2 transition ${
+                  className={`size-11 cursor-pointer rounded-lg border-2 transition ${
                     selectedColor === color
                       ? 'border-primary ring-2 ring-primary ring-offset-2'
                       : 'border-border hover:border-primary'
@@ -309,6 +345,7 @@ export default function ProductDetails({ productInfo }: any) {
           </button>
         </div>
 
+        {/* RIGHT: DELIVERY & POLICIES */}
         <aside className="min-w-0 space-y-5 rounded-2xl border border-border bg-background p-4 sm:p-5">
           <h2 className="text-lg font-semibold text-primary-text">
             Delivery & Policies
@@ -358,7 +395,9 @@ export default function ProductDetails({ productInfo }: any) {
 
             <button
               type="button"
-              className="mt-3 flex w-full items-center justify-center gap-2 rounded-lg border border-primary px-3 py-2.5 text-sm font-medium text-primary transition hover:bg-surface"
+              onClick={handleChat}
+              disabled={isChatLoading}
+              className="mt-3 flex w-full cursor-pointer items-center justify-center gap-2 rounded-lg border border-primary px-3 py-2.5 text-sm font-medium text-primary transition hover:bg-surface disabled:opacity-50"
             >
               <MessageCircle size={17} />
               Chat Now

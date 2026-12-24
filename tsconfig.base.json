@@ -7,7 +7,7 @@
       "@ecommerce/middleware": ["./packages/middleware/index.ts"],
       "@ecommerce/components/*": ["./packages/components/*"],
       "@ecommerce/components": ["./packages/components"],
-      "@ecommerce/kafka": ["./packages/utils/kafka/index.ts"]
+      "@ecommerce/utils": ["./packages/utils/index.ts"]
     },
     "composite": true,
     "declarationMap": true,

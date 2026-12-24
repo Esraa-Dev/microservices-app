@@ -30,6 +30,10 @@ module.exports = {
         '../../packages/middleware/index.ts'
       ),
       '@ecommerce/components': join(__dirname, '../../packages/components'),
+      '@ecommerce/utils': join(
+      __dirname,
+      '../../packages/utils/index.ts'
+      ),
     },
   },
 

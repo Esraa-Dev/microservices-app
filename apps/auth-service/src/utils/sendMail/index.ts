@@ -1,4 +1,5 @@
 import ejs from 'ejs';
+import fs from 'fs';
 import path from 'path';
 import nodemailer from 'nodemailer';
 
@@ -15,13 +16,29 @@ const renderEmailTemplate = async (
   templateName: string,
   data: any,
 ): Promise<string> => {
-  const templatePath = path.join(
-    process.cwd(),
-    'src',
-    'utils',
-    'emailTemplates',
-    `${templateName}.ejs`,
-  );
+  const candidates = [
+    path.join(
+      process.cwd(),
+      'apps',
+      'auth-service',
+      'src',
+      'utils',
+      'emailTemplates',
+      `${templateName}.ejs`,
+    ),
+    path.join(
+      process.cwd(),
+      'src',
+      'utils',
+      'emailTemplates',
+      `${templateName}.ejs`,
+    ),
+    path.join(__dirname, 'emailTemplates', `${templateName}.ejs`),
+  ];
+
+  const templatePath =
+    candidates.find((candidate) => fs.existsSync(candidate)) ?? candidates[0];
+
   return ejs.renderFile(templatePath, data);
 };
 

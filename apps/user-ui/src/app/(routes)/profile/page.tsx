@@ -1,8 +1,7 @@
-
 "use client";
 
-import { useState } from "react";
-import { useRouter } from "next/navigation";
+import { useEffect, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -12,9 +11,11 @@ import { useUser } from "@/hooks/useUser";
 import StatsCard from "@/shared/components/cards/stat.card";
 import QuickActionCard from "@/shared/components/cards/quick.action.card";
 import ShippingAddress from "@/shared/components/shipping-address";
-
+import UserNotifications from "@/shared/components/user-notifications";
+import OrderTable from "@/shared/components/tables/order-tables";
+import InboxPage from "../inbox/page";
 import {
-  Clock,  
+  Clock,
   CheckCircle,
   UserRound,
   ShoppingBag,
@@ -33,7 +34,6 @@ import {
   Eye,
   EyeOff,
 } from "lucide-react";
-import OrderTable from "@/shared/components/tables/order-tables";
 
 const profileNavItems = [
   { label: "Profile", icon: UserRound },
@@ -45,6 +45,33 @@ const profileNavItems = [
   { label: "Log Out", icon: LogOut },
 ];
 
+const TAB_QUERY_MAP: Record<string, string> = {
+  profile: "Profile",
+  "my orders": "My Orders",
+  "my-orders": "My Orders",
+  orders: "My Orders",
+  inbox: "Inbox",
+  notifications: "Notifications",
+  "shipping address": "Shipping Address",
+  "shipping-address": "Shipping Address",
+  "change password": "Change Password",
+  "change-password": "Change Password",
+};
+
+const TAB_SLUG_MAP: Record<string, string> = {
+  Profile: "profile",
+  "My Orders": "my orders",
+  Inbox: "inbox",
+  Notifications: "notifications",
+  "Shipping Address": "shipping address",
+  "Change Password": "change password",
+};
+
+const resolveTabFromParam = (param: string | null): string => {
+  if (!param) return "Profile";
+  const normalized = param.trim().toLowerCase().replace(/\+/g, " ");
+  return TAB_QUERY_MAP[normalized] ?? "Profile";
+};
 
 const quickActions = [
   {
@@ -77,9 +104,7 @@ const quickActions = [
 const passwordSchema = z
   .object({
     currentPassword: z.string().min(1, "Current password is required"),
-    newPassword: z
-      .string()
-      .min(8, "Password must be at least 8 characters"),
+    newPassword: z.string().min(8, "Password must be at least 8 characters"),
     confirmPassword: z.string().min(1, "Please confirm your password"),
   })
   .refine((data) => data.newPassword === data.confirmPassword, {
@@ -96,13 +121,31 @@ type PasswordFormValues = z.infer<typeof passwordSchema>;
 const Page = () => {
   const { user, isLoading } = useUser();
   const router = useRouter();
+  const searchParams = useSearchParams();
   const queryClient = useQueryClient();
 
-  const [activeTab, setActiveTab] = useState("Profile");
+  const [activeTab, setActiveTab] = useState<string>(() =>
+    resolveTabFromParam(searchParams.get("active"))
+  );
   const [avatarPreview, setAvatarPreview] = useState<string | null>(null);
   const [showCurrentPassword, setShowCurrentPassword] = useState(false);
   const [showNewPassword, setShowNewPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
+
+  useEffect(() => {
+    const nextTab = resolveTabFromParam(searchParams.get("active"));
+    setActiveTab(nextTab);
+  }, [searchParams]);
+
+  const handleTabChange = (label: string) => {
+    setActiveTab(label);
+    const slug = TAB_SLUG_MAP[label];
+    if (slug) {
+      const params = new URLSearchParams(searchParams.toString());
+      params.set("active", slug);
+      router.replace(`/profile?${params.toString()}`, { scroll: false });
+    }
+  };
 
   const {
     register,
@@ -117,34 +160,41 @@ const Page = () => {
       confirmPassword: "",
     },
   });
-const {
-  data: orders = [],
-  isLoading: ordersLoading,
-  isError: ordersError,
-  refetch: refetchOrders,
-} = useQuery({
-  queryKey: ["user-orders"],
-  queryFn: async () => {
-    const response = await axiosInstance.get("/order/get-user-orders");
-    return response.data.orders;
-  },
-});
+
+  const {
+    data: orders = [],
+    isLoading: ordersLoading,
+    isError: ordersError,
+    refetch: refetchOrders,
+  } = useQuery({
+    queryKey: ["user-orders"],
+    queryFn: async () => {
+      const response = await axiosInstance.get("/order/get-user-orders");
+      return response.data.orders ?? [];
+    },
+  });
 
   const totalOrders = orders.length;
-  const processingOrders = orders.filter((order:any) => order.deliveryStatus !== "Cancelled" && order.deliveryStatus !=="Delivered").length;
-  const completedOrders = orders.filter((order:any) =>  order.deliveryStatus ==="Delivered").length;
-  
+  const processingOrders = orders.filter(
+    (order: any) =>
+      order.deliveryStatus !== "Cancelled" &&
+      order.deliveryStatus !== "Delivered"
+  ).length;
+  const completedOrders = orders.filter(
+    (order: any) => order.deliveryStatus === "Delivered"
+  ).length;
+
   const orderStats = [
-  { title: "Total Orders", value: totalOrders, icon: ShoppingBag },
-  { title: "Processing Orders", value: processingOrders, icon: Clock },
-  { title: "Completed Orders", value: completedOrders, icon: CheckCircle },
-];
+    { title: "Total Orders", value: totalOrders, icon: ShoppingBag },
+    { title: "Processing Orders", value: processingOrders, icon: Clock },
+    { title: "Completed Orders", value: completedOrders, icon: CheckCircle },
+  ];
 
   const updatePasswordMutation = useMutation({
     mutationFn: async (data: PasswordFormValues) => {
       const response = await axiosInstance.patch(
         "/update-user-password",
-        data,
+        data
       );
       return response.data;
     },
@@ -158,17 +208,16 @@ const {
       const response = await axiosInstance.post("/logout");
       return response.data;
     },
-    onSuccess: async() => {
-       await queryClient.invalidateQueries({
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({
         queryKey: ["user"],
-      })
-            router.replace("/login");
+      });
+      router.replace("/login");
     },
   });
 
   const handleAvatarChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-
     if (file) {
       setAvatarPreview(URL.createObjectURL(file));
     }
@@ -194,6 +243,8 @@ const {
     );
   }
 
+  const isInboxTab = activeTab === "Inbox";
+
   return (
     <section className="page-container space-y-8 py-8 sm:py-10">
       <h2 className="text-center text-2xl font-semibold text-primary-text">
@@ -202,11 +253,22 @@ const {
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
         {orderStats.map((stat) => (
-          <StatsCard title={stat.title} count={stat.value} icon={stat.icon}/>
+          <StatsCard
+            key={stat.title}
+            title={stat.title}
+            count={stat.value}
+            icon={stat.icon}
+          />
         ))}
       </div>
 
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-[2fr_4fr_2fr]">
+      <div
+        className={`grid grid-cols-1 gap-6 ${
+          isInboxTab
+            ? "lg:grid-cols-[260px_1fr]"
+            : "lg:grid-cols-[2fr_4fr_2fr]"
+        }`}
+      >
         <aside className="h-fit rounded-xl border border-border bg-background p-4">
           <nav className="space-y-2">
             {profileNavItems.map((item) => (
@@ -215,14 +277,12 @@ const {
                 icon={item.icon}
                 label={item.label}
                 active={activeTab === item.label}
-                disabled={
-                  item.label === "Log Out" && logoutMutation.isPending
-                }
+                disabled={item.label === "Log Out" && logoutMutation.isPending}
                 onClick={() => {
                   if (item.label === "Log Out") {
                     logoutMutation.mutate();
                   } else {
-                    setActiveTab(item.label);
+                    handleTabChange(item.label);
                   }
                 }}
               />
@@ -306,17 +366,18 @@ const {
             </div>
           )}
 
-{activeTab === "My Orders" && (
-  <OrderTable
-    orders={orders}
-    isLoading={ordersLoading}
-    isError={ordersError}
-    onRetry={refetchOrders}
-  />
-)}
-          {activeTab === "Inbox" && <div>Inbox Content</div>}
+          {activeTab === "My Orders" && (
+            <OrderTable
+              orders={orders}
+              isLoading={ordersLoading}
+              isError={ordersError}
+              onRetry={refetchOrders}
+            />
+          )}
 
-          {activeTab === "Notifications" && <div>Notifications Content</div>}
+          {activeTab === "Inbox" && <InboxPage embedded />}
+
+          {activeTab === "Notifications" && <UserNotifications />}
 
           {activeTab === "Shipping Address" && <ShippingAddress />}
 
@@ -354,10 +415,8 @@ const {
 
                     <button
                       type="button"
-                      onClick={() =>
-                        setShowCurrentPassword((prev) => !prev)
-                      }
-                     className="absolute inset-y-0 right-3 flex items-center cursor-pointer text-secondary-text"
+                      onClick={() => setShowCurrentPassword((prev) => !prev)}
+                      className="absolute inset-y-0 right-3 flex cursor-pointer items-center text-secondary-text"
                     >
                       {showCurrentPassword ? (
                         <EyeOff className="size-5" />
@@ -394,7 +453,7 @@ const {
                     <button
                       type="button"
                       onClick={() => setShowNewPassword((prev) => !prev)}
-                     className="absolute inset-y-0 right-3 flex items-center cursor-pointer text-secondary-text"
+                      className="absolute inset-y-0 right-3 flex cursor-pointer items-center text-secondary-text"
                       aria-label="Toggle new password visibility"
                     >
                       {showNewPassword ? (
@@ -431,10 +490,8 @@ const {
 
                     <button
                       type="button"
-                      onClick={() =>
-                        setShowConfirmPassword((prev) => !prev)
-                      }
-                     className="absolute inset-y-0 right-3 flex items-center cursor-pointer text-secondary-text"
+                      onClick={() => setShowConfirmPassword((prev) => !prev)}
+                      className="absolute inset-y-0 right-3 flex cursor-pointer items-center text-secondary-text"
                       aria-label="Toggle confirm password visibility"
                     >
                       {showConfirmPassword ? (
@@ -473,7 +530,7 @@ const {
                   <button
                     type="submit"
                     disabled={updatePasswordMutation.isPending}
-                    className="rounded-lg bg-primary px-5 py-2.5 text-sm cursor-pointer font-medium text-white transition-colors hover:bg-primary-hover disabled:cursor-not-allowed disabled:opacity-60"
+                    className="rounded-lg bg-primary px-5 py-2.5 text-sm font-medium text-white transition-colors hover:bg-primary-hover disabled:cursor-not-allowed disabled:opacity-60 cursor-pointer"
                   >
                     {updatePasswordMutation.isPending
                       ? "Updating..."
@@ -485,13 +542,15 @@ const {
           )}
         </div>
 
-        <div className="space-y-4">
-          <div className="grid grid-cols-1 gap-3">
-            {quickActions.map((action) => (
-              <QuickActionCard key={action.title} {...action} />
-            ))}
+        {!isInboxTab && (
+          <div className="space-y-4">
+            <div className="grid grid-cols-1 gap-3">
+              {quickActions.map((action) => (
+                <QuickActionCard key={action.title} {...action} />
+              ))}
+            </div>
           </div>
-        </div>
+        )}
       </div>
     </section>
   );
@@ -526,9 +585,7 @@ const ProfileNavItem = ({
       }`}
     >
       <Icon className="size-5 shrink-0" />
-      <span>
-        {label === "Log Out" && disabled ? "Logging out..." : label}
-      </span>
+      <span>{label === "Log Out" && disabled ? "Logging out..." : label}</span>
     </button>
   );
 };

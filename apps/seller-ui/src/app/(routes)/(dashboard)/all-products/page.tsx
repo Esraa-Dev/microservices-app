@@ -1,4 +1,3 @@
-
 "use client";
 
 import React, { useCallback, useMemo, useState } from "react";
@@ -15,11 +14,13 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 import { Search, Trash2, RefreshCw } from "lucide-react";
+import axiosInstance from "@/utils/axiosInstance";
 import DeleteConfirmationModal from "@/shared/components/modals/delete.confirmation.modal";
 
 interface ProductItem {
   id: string;
-  image: string;
+  image?: string;
+  images?: Array<{ url?: string }>;
   title: string;
   slug: string;
   sale_price: number;
@@ -31,15 +32,8 @@ interface ProductItem {
 const EMPTY_PRODUCTS: ProductItem[] = [];
 
 async function fetchProducts(): Promise<ProductItem[]> {
-  const response = await fetch("/product/api/get-shop-products", {
-    credentials: "include",
-  });
-
-  if (!response.ok) {
-    throw new Error("Failed to fetch products.");
-  }
-
-  const result: unknown = await response.json();
+  const response = await axiosInstance.get("/products/get-shop-products");
+  const result: unknown = response.data;
 
   if (Array.isArray(result)) {
     return result as ProductItem[];
@@ -93,19 +87,11 @@ export default function ProductList() {
 
   const deleteMutation = useMutation({
     mutationFn: async (productId: string) => {
-      const response = await fetch(
-        `/product/api/delete-product/${encodeURIComponent(productId)}`,
-        {
-          method: "DELETE",
-          credentials: "include",
-        },
+      const response = await axiosInstance.delete(
+        `/products/delete-product/${encodeURIComponent(productId)}`,
       );
 
-      if (!response.ok) {
-        throw new Error("Failed to delete product.");
-      }
-
-      return response.json().catch(() => null);
+      return response.data ?? null;
     },
 
     onSuccess: async () => {
@@ -116,8 +102,10 @@ export default function ProductList() {
       });
     },
 
-    onError: (error: Error) => {
-      setErrorMessage(error.message || "Failed to delete product.");
+    onError: (err: unknown) => {
+      const message =
+        err instanceof Error ? err.message : "Failed to delete product.";
+      setErrorMessage(message);
     },
   });
 
@@ -157,12 +145,13 @@ export default function ProductList() {
         header: "Image",
         cell: ({ row }) => {
           const product = row.original;
+          const imageSrc = product.image || product.images?.[0]?.url || "";
 
           return (
             <div className="relative h-14 w-14 overflow-hidden rounded-md bg-gray-100">
-              {product.image ? (
+              {imageSrc ? (
                 <Image
-                  src={product.image}
+                  src={imageSrc}
                   alt={product.title}
                   fill
                   sizes="56px"

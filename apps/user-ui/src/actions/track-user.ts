@@ -1,7 +1,4 @@
 "use server";
-import { kafka } from '@ecommerce/kafka';
-
-const producer = kafka.producer();
 
 export interface UserEventData {
   userId: string;
@@ -15,21 +12,21 @@ export interface UserEventData {
 
 export const sendKafkaEvent = async (eventData: UserEventData) => {
   try {
-    await producer.connect();
+    const baseUrl = process.env.API_GATEWAY_URL || "http://localhost:8080/api";
 
-    await producer.send({
-      topic: 'user-events',
-      messages: [
-        {
-          value: JSON.stringify(eventData),
-        },
-      ],
+    const response = await fetch(`${baseUrl}/events/track`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(eventData),
+      cache: "no-store",
     });
 
-    console.log('User event sent successfully');
+    if (!response.ok) {
+      console.error("Failed to track user event:", response.status);
+    }
   } catch (error) {
-    console.error('Error sending user event to Kafka:', error);
-  } finally {
-    await producer.disconnect();
-  }
+    console.error("Error sending user event:", error);
+  p}
 };

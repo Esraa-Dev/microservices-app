@@ -1,4 +1,6 @@
 import Header from '@/shared/widgets/header/Header';
+import Footer from '@/shared/widgets/footer/index';
+
 import './global.css';
 
 import { Poppins, Roboto } from 'next/font/google';
@@ -29,12 +31,13 @@ export default function RootLayout({
 }) {
   return (
     <html lang="en" className={`${poppins.variable} ${roboto.variable}`}>
-      <body>
+      <body className="flex min-h-screen flex-col">
         <Providers>
-        <Header />
-        {children}
+          <Header />
+          <main className="flex-1">{children}</main>
+          <Footer />
+          <Toaster />
         </Providers>
-        <Toaster />
       </body>
     </html>
   );

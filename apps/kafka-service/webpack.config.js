@@ -14,9 +14,9 @@ module.exports = {
     extensions: ['.ts', '.js'],
     alias: {
       '@ecommerce/packages': join(__dirname, '../../packages'),
-      '@ecommerce/kafka': join(
-        __dirname,
-        '../../packages/utils/kafka/index.ts',
+      '@ecommerce/utils': join(
+      __dirname,
+      '../../packages/utils/index.ts'
       ),
     },
   },

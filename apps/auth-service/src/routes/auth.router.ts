@@ -20,9 +20,13 @@ import {
   addUserAddress,
   deleteUserAddress,
   getUserAddresses,
-  userLogout
+  userLogout,
+  adminLogin,
+  getAdmin,
+  getLayoutData,
 } from '../controllers/auth.controller';
-import { isAuthenticated, isSeller } from '@ecommerce/middleware';
+import { isAuthenticated, isSeller, isAdmin } from '@ecommerce/middleware';
+
 const authRouter: Router = express.Router();
 
 authRouter.post('/user-registration', register);
@@ -48,4 +52,8 @@ authRouter.patch('/update-user-password', isAuthenticated, updateUserPassword);
 authRouter.post('/add-address', isAuthenticated, addUserAddress);
 authRouter.delete('/delete-address/:addressId', isAuthenticated, deleteUserAddress);
 authRouter.get('/get-addresses', isAuthenticated, getUserAddresses);
+authRouter.post('/login-admin', adminLogin);
+authRouter.get('/logged-in-admin', isAuthenticated, isAdmin, getAdmin);
+authRouter.get('/get-layout-data', getLayoutData);
+
 export default authRouter;

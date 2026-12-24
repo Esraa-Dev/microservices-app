@@ -12,14 +12,23 @@ interface CheckoutFormProps {
   sessionId: string;
 }
 
-const CheckoutForm = ({ cart, sessionId }: CheckoutFormProps) => {
+const CheckoutForm = ({
+  clientSecret,
+  cart,
+  coupon,
+  sessionId,
+}: CheckoutFormProps) => {
   const stripe = useStripe();
   const elements = useElements();
 
   const [loading, setLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
-  const subtotal = cart.reduce((acc, item) => acc + (item.sale_price ?? item.sale ?? 0) * (item.quantity ?? 1), 0);
+  const subtotal = cart.reduce(
+    (acc, item) =>
+      acc + (item.sale_price ?? item.sale ?? 0) * (item.quantity ?? 1),
+    0
+  );
   const shippingFee = cart.length > 0 ? 5 : 0;
   const total = subtotal + shippingFee;
 
@@ -29,7 +38,7 @@ const CheckoutForm = ({ cart, sessionId }: CheckoutFormProps) => {
     setLoading(true);
     setErrorMessage(null);
 
-    if (!stripe || !elements) {
+    if (!stripe || !elements || !clientSecret) {
       setLoading(false);
       return;
     }
@@ -37,23 +46,31 @@ const CheckoutForm = ({ cart, sessionId }: CheckoutFormProps) => {
     const result = await stripe.confirmPayment({
       elements,
       confirmParams: {
-        return_url: `${window.location.origin}/payment-success?sessionId=${sessionId}`,
+        return_url: `${window.location.origin}/payment-success?sessionId=${encodeURIComponent(
+          sessionId
+        )}`,
       },
     });
 
     if (result.error) {
-      setErrorMessage(result.error.message || 'Something went wrong during payment processing.');
+      setErrorMessage(
+        result.error.message ||
+          'Something went wrong during payment processing.'
+      );
       setLoading(false);
-    } else {
-      setLoading(false);
+      return;
     }
+
+    setLoading(false);
   };
 
   return (
     <form onSubmit={handleSubmit} className="space-y-6">
       <div className="flex items-center gap-2 border-b border-border pb-4">
         <Lock className="text-primary size-5" />
-        <h2 className="text-base font-semibold text-primary-text">Secure Payment Checkout</h2>
+        <h2 className="text-base font-semibold text-primary-text">
+          Secure Payment Checkout
+        </h2>
       </div>
 
       <div className="space-y-3 rounded-xl border border-border bg-surface p-4">
@@ -70,11 +87,19 @@ const CheckoutForm = ({ cart, sessionId }: CheckoutFormProps) => {
             const imageUrl = item.images?.[0]?.url;
 
             return (
-              <div key={index} className="flex items-center justify-between gap-3 text-sm">
+              <div
+                key={item.id ?? index}
+                className="flex items-center justify-between gap-3 text-sm"
+              >
                 <div className="flex items-center gap-3 min-w-0">
                   {imageUrl ? (
                     <div className="relative size-12 shrink-0 rounded-md overflow-hidden bg-white border border-border">
-                      <Image src={imageUrl} alt={item.title || 'Product'} fill className="object-contain p-1" />
+                      <Image
+                        src={imageUrl}
+                        alt={item.title || 'Product'}
+                        fill
+                        className="object-contain p-1"
+                      />
                     </div>
                   ) : (
                     <div className="size-12 shrink-0 rounded-md bg-white border border-border flex items-center justify-center text-xs text-muted-text">
@@ -82,17 +107,27 @@ const CheckoutForm = ({ cart, sessionId }: CheckoutFormProps) => {
                     </div>
                   )}
                   <div className="min-w-0">
-                    <p className="font-medium text-primary-text truncate">{item.title}</p>
+                    <p className="font-medium text-primary-text truncate">
+                      {item.title}
+                    </p>
                     <p className="text-xs text-secondary-text">Qty: {qty}</p>
                   </div>
                 </div>
-                <span className="font-semibold text-primary-text shrink-0">${itemTotal.toFixed(2)}</span>
+                <span className="font-semibold text-primary-text shrink-0">
+                  ${itemTotal.toFixed(2)}
+                </span>
               </div>
             );
           })}
         </div>
 
         <div className="border-t border-border pt-3 mt-3 space-y-1.5 text-sm">
+          {coupon && (
+            <div className="flex justify-between text-emerald-700">
+              <span>Coupon</span>
+              <span className="font-mono">{coupon}</span>
+            </div>
+          )}
           <div className="flex justify-between text-secondary-text">
             <span>Shipping</span>
             <span>${shippingFee.toFixed(2)}</span>

@@ -17,9 +17,16 @@ import {
   getFilteredEvents,
   getFilteredShops,
   topShops,
-  getAllEvents
+  getAllEvents,
+  getSellerDetails,
+  getSellerProducts,
+  getSellerEvents,
+  checkIsFollowing,
+  followShop,
+  unfollowShop,
+  trackShopVisit,
 } from "../controllers/product.controller";
-import { isAuthenticated } from '@ecommerce/middleware';
+import { isAuthenticated } from "@ecommerce/middleware";
 
 const router: Router = express.Router();
 
@@ -43,6 +50,12 @@ router.get("/get-filtered-shops", getFilteredShops);
 router.get("/get-filtered-offers", getFilteredEvents);
 router.get("/search-products", searchProducts);
 router.get("/top-shops", topShops);
-
+router.get("/get-seller-details/:id", getSellerDetails);
+router.get("/get-seller-product/:shopId", getSellerProducts);
+router.get("/get-seller-events/:shopId", getSellerEvents);
+router.get("/is-following/:shopId", checkIsFollowing);
+router.post("/follow-shop", isAuthenticated, followShop);
+router.post("/unfollow-shop", isAuthenticated, unfollowShop);
+router.post("/shop-visit", trackShopVisit);
 
 export default router;

@@ -2,16 +2,17 @@
 
 import { useEffect, useState, Suspense } from 'react';
 import { useSearchParams, useRouter } from 'next/navigation';
-import { Appearance, loadStripe } from '@stripe/stripe-js';
+import { Appearance, loadStripe, Stripe } from '@stripe/stripe-js';
 import { Elements } from '@stripe/react-stripe-js';
 import axiosInstance from '@/utils/axiosInstance';
 import toast from 'react-hot-toast';
 import { Loader2 } from 'lucide-react';
 import CheckoutForm from '@/shared/components/checkout/checkout-form';
 
-const stripePromise = loadStripe(
-  process.env.NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY || process.env.STRIPE_PUBLISHABLE_KEY!
-);
+const stripePublishableKey = process.env.NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY;
+const stripePromise: Promise<Stripe | null> | null = stripePublishableKey
+  ? loadStripe(stripePublishableKey)
+  : null;
 
 const CheckoutContent = () => {
   const searchParams = useSearchParams();
@@ -27,6 +28,12 @@ const CheckoutContent = () => {
   const [error, setError] = useState('');
 
   useEffect(() => {
+    if (!stripePublishableKey) {
+      setError('Missing NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY');
+      setLoading(false);
+      return;
+    }
+
     if (!sessionId) {
       setError('Missing session ID');
       setLoading(false);
@@ -80,8 +87,9 @@ const CheckoutContent = () => {
   if (error) {
     return (
       <div className="flex h-screen flex-col items-center justify-center bg-background text-center">
-        <p className="text-red-500 font-semibold">{error}</p>
+        <p className="font-semibold text-red-500">{error}</p>
         <button
+          type="button"
           onClick={() => router.push('/cart')}
           className="mt-4 rounded-lg bg-primary px-4 py-2 text-sm text-white"
         >
@@ -96,13 +104,13 @@ const CheckoutContent = () => {
   };
 
   return (
-    <main className="min-h-screen bg-background py-12 px-4">
-      <div className="max-w-xl mx-auto bg-white rounded-xl border border-border p-6 shadow-sm">
-        <h1 className="text-xl font-semibold text-primary-text mb-6">
+    <main className="min-h-screen bg-background px-4 py-12">
+      <div className="mx-auto max-w-xl rounded-xl border border-border bg-white p-6 shadow-sm">
+        <h1 className="mb-6 text-xl font-semibold text-primary-text">
           Complete Your Payment
         </h1>
 
-        {clientSecret && (
+        {clientSecret && stripePromise && (
           <Elements
             stripe={stripePromise}
             options={{ clientSecret, appearance }}

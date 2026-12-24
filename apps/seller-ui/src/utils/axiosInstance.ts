@@ -3,7 +3,7 @@ import axios, {
   InternalAxiosRequestConfig,
 } from 'axios';
 
-const BASE_URL = process.env.NEXT_PUBLIC_API_GATEWAY_URL;
+const BASE_URL = process.env.NEXT_PUBLIC_API_GATEWAY_URL + '/api';
 
 let isRefreshing = false;
 let refreshSubscribers: (() => void)[] = [];
@@ -50,15 +50,15 @@ axiosInstance.interceptors.response.use(
       originalRequest.url ?? '',
       `${BASE_URL}/`
     ).pathname;
-
-    const excludedEndpoints = [
-      '/login-user',
-      '/register-user',
-      '/signup-user',
-      '/verify-user',
-      '/logged-in-user',
-      '/refresh-token',
-    ];
+    
+const excludedEndpoints = [
+  '/login-seller',
+  '/register-seller',
+  '/signup-seller',
+  '/verify-seller',
+  '/logged-in-seller',
+  '/refresh-token',
+];
 
     if (
       excludedEndpoints.some((endpoint) => pathname.endsWith(endpoint))

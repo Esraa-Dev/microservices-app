@@ -533,6 +533,7 @@ export const getAllProducts = async (
       totalPages: Math.ceil(total / limit),
     });
   } catch (error) {
+    console.error('Error fetching all products:', error);
     return next(error);
   }
 };
@@ -632,44 +633,97 @@ export const getFilteredProducts = async (
 ) => {
   try {
     const {
-      priceRange = [0, 10000],
-      categories = [],
-      colors = [],
-      sizes = [],
-      page = 1,
-      limit = 12,
+      priceRange = '0,10000',
+      categories,
+      colors,
+      sizes,
+      q = '',
+      page = '1',
+      limit = '12',
     } = req.query;
-    const parsedPriceRange =
-      typeof priceRange === 'string'
-        ? priceRange.split(',').map(Number)
-        : [0, 10000];
-    const parsedPage = Number(page);
-    const parsedLimit = Number(limit);
-    const skip = parsedLimit * (parsedPage - 1);
-    const filters: Record<string, any> = {
-      sale_price: {
-        gte: parsedPriceRange[0],
-        lte: parsedPriceRange[1],
-      },
-      starting_date: null,
+
+    const parsedPage = Math.max(1, Number(page) || 1);
+    const parsedLimit = Math.min(100, Math.max(1, Number(limit) || 12));
+
+    const parsedPriceRange = String(priceRange)
+      .split(',')
+      .map(Number);
+
+    const minPrice = parsedPriceRange[0] ?? 0;
+    const maxPrice = parsedPriceRange[1] ?? 10000;
+
+    const parseArray = (value: unknown): string[] => {
+      if (!value) return [];
+
+      if (Array.isArray(value)) {
+        return value.flatMap((item) => String(item).split(','));
+      }
+
+      return String(value)
+        .split(',')
+        .map((item) => item.trim())
+        .filter(Boolean);
     };
-    if (categories && (categories as string[]).length > 0) {
-      filters['category'] = {
-        in: Array.isArray(categories)
-          ? categories
-          : String(categories).split(','),
+
+    const categoryList = parseArray(categories);
+    const colorList = parseArray(colors);
+    const sizeList = parseArray(sizes);
+
+    const searchTerm = String(q).trim();
+
+    const filters: any = {
+      isDeleted: false,
+      status: 'Active',
+      starting_date: null,
+      sale_price: {
+        gte: minPrice,
+        lte: maxPrice,
+      },
+    };
+
+    if (categoryList.length > 0) {
+      filters.category = {
+        in: categoryList,
       };
     }
-    if (colors && (colors as string[]).length > 0) {
-      filters['colors'] = {
-        hasSome: Array.isArray(colors) ? colors : String(colors).split(','),
+
+    if (colorList.length > 0) {
+      filters.colors = {
+        hasSome: colorList,
       };
     }
-    if (sizes && (sizes as string[]).length > 0) {
-      filters['sizes'] = {
-        hasSome: Array.isArray(sizes) ? sizes : String(sizes).split(','),
+
+    if (sizeList.length > 0) {
+      filters.sizes = {
+        hasSome: sizeList,
       };
     }
+
+    if (searchTerm) {
+      filters.OR = [
+        {
+          title: {
+            contains: searchTerm,
+            mode: 'insensitive',
+          },
+        },
+        {
+          short_description: {
+            contains: searchTerm,
+            mode: 'insensitive',
+          },
+        },
+        {
+          brand: {
+            contains: searchTerm,
+            mode: 'insensitive',
+          },
+        },
+      ];
+    }
+
+    const skip = (parsedPage - 1) * parsedLimit;
+
     const [products, total] = await Promise.all([
       prisma.products.findMany({
         where: filters,
@@ -679,18 +733,24 @@ export const getFilteredProducts = async (
           images: true,
           shop: true,
         },
+        orderBy: {
+          createdAt: 'desc',
+        },
       }),
+
       prisma.products.count({
         where: filters,
       }),
     ]);
-    const totalPages = Math.ceil(total / parsedLimit);
-    res.status(200).json({
+
+    return res.status(200).json({
+      success: true,
       products,
       pagination: {
         total,
         page: parsedPage,
-        totalPages,
+        limit: parsedLimit,
+        totalPages: Math.ceil(total / parsedLimit),
       },
     });
   } catch (error) {
@@ -939,4 +999,381 @@ export const topShops = async (
 
 
 
+export const getSellerDetails = async (
+  req: Request<{ id: string }>,
+  res: Response,
+  next: NextFunction
+) => {
+  try {
+    const { id } = req.params;
 
+    if (!id) {
+      return next(new ValidationError("Shop ID is required"));
+    }
+
+    const shop = await prisma.shop.findUnique({
+      where: { id },
+      include: {
+        avatar: true,
+        seller: {
+          select: {
+            id: true,
+            name: true,
+            country: true,
+            createdAt: true,
+          },
+        },
+        products: {
+          where: {
+            isDeleted: false,
+          },
+          include: {
+            images: true,
+          },
+          orderBy: {
+            createdAt: "desc",
+          },
+        },
+        reviews: {
+          include: {
+            user: {
+              select: {
+                id: true,
+                name: true,
+                avatar: true,
+              },
+            },
+          },
+          orderBy: {
+            createdAt: "desc",
+          },
+        },
+      },
+    });
+
+    if (!shop) {
+      return next(new NotFoundError("Shop not found"));
+    }
+
+    const followersCount = await prisma.followers.count({
+      where: {
+        shopId: shop.id,
+      },
+    });
+
+    return res.status(200).json({
+      success: true,
+      shop,
+      followersCount,
+    });
+  } catch (error) {
+    return next(error);
+  }
+};
+
+
+
+
+export const getSellerProducts = async (
+  req: Request<{ shopId: string }>,
+  res: Response,
+  next: NextFunction
+) => {
+  try {
+    const { shopId } = req.params;
+    const page = Math.max(parseInt(String(req.query.page || "1"), 10) || 1, 1);
+    const limit = Math.max(
+      parseInt(String(req.query.limit || "10"), 10) || 10,
+      1
+    );
+    const skip = (page - 1) * limit;
+
+    if (!shopId) {
+      return next(new ValidationError("Shop ID is required"));
+    }
+
+    const [products, total] = await Promise.all([
+      prisma.products.findMany({
+        where: {
+          shopId,
+          isDeleted: false,
+          OR: [{ starting_date: null }, { ending_date: null }],
+        },
+        skip,
+        take: limit,
+        include: {
+          images: true,
+          shop: {
+            select: {
+              id: true,
+              name: true,
+            },
+          },
+        },
+        orderBy: {
+          createdAt: "desc",
+        },
+      }),
+      prisma.products.count({
+        where: {
+          shopId,
+          isDeleted: false,
+          OR: [{ starting_date: null }, { ending_date: null }],
+        },
+      }),
+    ]);
+
+    return res.status(200).json({
+      success: true,
+      products,
+      pagination: {
+        total,
+        page,
+        limit,
+        totalPages: Math.ceil(total / limit),
+      },
+    });
+  } catch (error) {
+    return next(error);
+  }
+};
+
+export const getSellerEvents = async (
+  req: Request<{ shopId: string }>,
+  res: Response,
+  next: NextFunction
+) => {
+  try {
+    const { shopId } = req.params;
+    const page = Math.max(parseInt(String(req.query.page || "1"), 10) || 1, 1);
+    const limit = Math.max(
+      parseInt(String(req.query.limit || "10"), 10) || 10,
+      1
+    );
+    const skip = (page - 1) * limit;
+
+    if (!shopId) {
+      return next(new ValidationError("Shop ID is required"));
+    }
+
+    const [products, total] = await Promise.all([
+      prisma.products.findMany({
+        where: {
+          shopId,
+          isDeleted: false,
+          starting_date: { not: null },
+          ending_date: { not: null },
+        },
+        skip,
+        take: limit,
+        include: {
+          images: true,
+          shop: {
+            select: {
+              id: true,
+              name: true,
+            },
+          },
+        },
+        orderBy: {
+          createdAt: "desc",
+        },
+      }),
+      prisma.products.count({
+        where: {
+          shopId,
+          isDeleted: false,
+          starting_date: { not: null },
+          ending_date: { not: null },
+        },
+      }),
+    ]);
+
+    return res.status(200).json({
+      success: true,
+      products,
+      pagination: {
+        total,
+        page,
+        limit,
+        totalPages: Math.ceil(total / limit),
+      },
+    });
+  } catch (error) {
+    return next(error);
+  }
+};
+
+export const checkIsFollowing = async (
+  req: Request<{ shopId: string }>,
+  res: Response,
+  next: NextFunction
+) => {
+  try {
+    const { shopId } = req.params;
+    const userId = (req as Request & { user?: { id?: string } }).user?.id;
+
+    if (!shopId) {
+      return next(new ValidationError("Shop ID is required"));
+    }
+
+    if (!userId) {
+      return res.status(200).json({
+        success: true,
+        isFollowing: null,
+      });
+    }
+
+    const record = await prisma.followers.findFirst({
+      where: {
+        userId,
+        shopId,
+      },
+    });
+
+    return res.status(200).json({
+      success: true,
+      isFollowing: record,
+    });
+  } catch (error) {
+    return next(error);
+  }
+};
+
+export const followShop = async (
+  req: Request,
+  res: Response,
+  next: NextFunction
+) => {
+  try {
+    const { shopId } = req.body as { shopId?: string };
+    const userId = (req as Request & { user?: { id?: string } }).user?.id;
+
+    if (!userId) {
+      return res.status(401).json({
+        success: false,
+        message: "Unauthorized",
+      });
+    }
+
+    if (!shopId) {
+      return next(new ValidationError("Shop ID is required"));
+    }
+
+    const existing = await prisma.followers.findFirst({
+      where: { userId, shopId },
+    });
+
+    if (existing) {
+      return res.status(200).json({
+        success: true,
+        message: "Already following shop",
+        follower: existing,
+      });
+    }
+
+    const follower = await prisma.followers.create({
+      data: {
+        userId,
+        shopId,
+      },
+    });
+
+    return res.status(201).json({
+      success: true,
+      message: "Shop followed successfully",
+      follower,
+    });
+  } catch (error) {
+    return next(error);
+  }
+};
+
+export const unfollowShop = async (
+  req: Request,
+  res: Response,
+  next: NextFunction
+) => {
+  try {
+    const { shopId } = req.body as { shopId?: string };
+    const userId = (req as Request & { user?: { id?: string } }).user?.id;
+
+    if (!userId) {
+      return res.status(401).json({
+        success: false,
+        message: "Unauthorized",
+      });
+    }
+
+    if (!shopId) {
+      return next(new ValidationError("Shop ID is required"));
+    }
+
+    await prisma.followers.deleteMany({
+      where: {
+        userId,
+        shopId,
+      },
+    });
+
+    return res.status(200).json({
+      success: true,
+      message: "Shop unfollowed successfully",
+    });
+  } catch (error) {
+    return next(error);
+  }
+};
+
+export const trackShopVisit = async (
+  req: Request,
+  res: Response,
+  next: NextFunction
+) => {
+  try {
+    const { userId, shopId, action, country, city, device } = req.body as {
+      userId?: string;
+      shopId?: string;
+      action?: string;
+      country?: string;
+      city?: string;
+      device?: string;
+    };
+
+    if (!shopId) {
+      return next(new ValidationError("Shop ID is required"));
+    }
+
+    if (userId) {
+      await prisma.uniqueShopVisitors.upsert({
+        where: {
+          userId_shopId: {
+            userId,
+            shopId,
+          },
+        },
+        update: {
+          visitedAt: new Date(),
+        },
+        create: {
+          userId,
+          shopId,
+        },
+      });
+    }
+
+    return res.status(200).json({
+      success: true,
+      tracked: {
+        userId: userId ?? null,
+        shopId,
+        action: action || "shop_visit",
+        country: country ?? null,
+        city: city ?? null,
+        device: device ?? null,
+      },
+    });
+  } catch (error) {
+    return next(error);
+  }
+};

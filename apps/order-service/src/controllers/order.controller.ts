@@ -10,6 +10,229 @@ const stripe = new Stripe(process.env.STRIPE_SECRET_KEY as string, {
   apiVersion: '2026-08-26.dahlia',
 });
 
+type FulfillInput = {
+  sessionId: string;
+  userId: string;
+  paymentIntentId: string;
+};
+
+const fulfillOrdersFromSession = async ({
+  sessionId,
+  userId,
+  paymentIntentId,
+}: FulfillInput) => {
+  const existingForIntent = await prisma.orders.findFirst({
+    where: { paymentIntentId },
+  });
+  if (existingForIntent) {
+    return { alreadyCreated: true };
+  }
+
+  const sessionKey = `payment:session:${sessionId}`;
+  const sessionData = await redis.get(sessionKey);
+  if (!sessionData) {
+    return { missingSession: true };
+  }
+
+  const session = JSON.parse(sessionData);
+  const { cart, totalAmount, shippingAddressId, coupon } = session;
+
+  const user = await prisma.user.findUnique({
+    where: { id: userId },
+    select: {
+      id: true,
+      name: true,
+      email: true,
+    },
+  });
+  if (!user) {
+    return { missingUser: true };
+  }
+
+  const shopGroups = cart.reduce(
+    (groups: Record<string, any[]>, item: any) => {
+      if (!groups[item.shopId]) {
+        groups[item.shopId] = [];
+      }
+      groups[item.shopId].push(item);
+      return groups;
+    },
+    {},
+  );
+
+  let finalDiscountAmount = 0;
+  let appliedCouponCode: string | null = null;
+
+  if (coupon) {
+    const discountRecord = await prisma.discount_codes.findUnique({
+      where: { discountCode: coupon },
+    });
+
+    if (discountRecord) {
+      appliedCouponCode = discountRecord.discountCode;
+      const rawTotal = cart.reduce(
+        (sum: number, item: any) => sum + item.quantity * item.sale_price,
+        0,
+      );
+      finalDiscountAmount =
+        discountRecord.discountType === 'percentage'
+          ? (rawTotal * discountRecord.discountValue) / 100
+          : discountRecord.discountValue;
+    }
+  }
+
+  const shopIds = Object.keys(shopGroups);
+
+  for (const shopId of shopIds) {
+    const orderItems = shopGroups[shopId];
+    const rawShopTotal = orderItems.reduce(
+      (sum: number, product: any) =>
+        sum + product.quantity * product.sale_price,
+      0,
+    );
+
+    const shopDiscount =
+      finalDiscountAmount > 0 ? finalDiscountAmount / shopIds.length : 0;
+    const orderTotal = Math.max(0, rawShopTotal - shopDiscount);
+
+    await prisma.orders.create({
+      data: {
+        userId,
+        shopId,
+        total: orderTotal,
+        shippingAddressId,
+        couponCode: appliedCouponCode,
+        discountAmount: shopDiscount > 0 ? shopDiscount : null,
+        paymentIntentId:
+          shopIds.length === 1 ? paymentIntentId : `${paymentIntentId}:${shopId}`,
+        stripeSessionId: sessionId,
+        status: 'Paid',
+        deliveryStatus: 'Ordered',
+        items: {
+          create: orderItems.map((item: any) => ({
+            productId: item.id,
+            quantity: item.quantity,
+            price: item.sale_price,
+            selectedOptions: item.selectedOptions || {},
+          })),
+        },
+      },
+    });
+
+    for (const item of orderItems) {
+      await prisma.products.update({
+        where: { id: item.id },
+        data: {
+          stock: { decrement: item.quantity },
+          total_sales: { increment: item.quantity },
+        },
+      });
+
+      await prisma.productAnalytics.upsert({
+        where: { productId: item.id },
+        create: {
+          productId: item.id,
+          shopId,
+          purchases: item.quantity,
+          lastViewedAt: new Date(),
+        },
+        update: {
+          purchases: { increment: item.quantity },
+        },
+      });
+    }
+  }
+
+  const existingAnalytics = await prisma.userAnalytics.findUnique({
+    where: { userId },
+  });
+
+  const newActions = cart.map((item: any) => ({
+    productId: item.id,
+    shopId: item.shopId,
+    action: 'purchase',
+    timestamp: new Date().toISOString(),
+    quantity: item.quantity,
+  }));
+
+  if (existingAnalytics) {
+    const currentActions = Array.isArray(existingAnalytics.actions)
+      ? (existingAnalytics.actions as any[])
+      : [];
+
+    await prisma.userAnalytics.update({
+      where: { userId },
+      data: {
+        lastVisited: new Date(),
+        actions: [...currentActions, ...newActions],
+      },
+    });
+  } else {
+    await prisma.userAnalytics.create({
+      data: {
+        userId,
+        lastVisited: new Date(),
+        actions: newActions,
+      },
+    });
+  }
+
+  const frontendBaseUrl = process.env.FRONTEND_URL || process.env.CLIENT_URL;
+  const trackingUrl = `${process.env.CLIENT_URL}/orders/tracking`;
+  const couponDiscountAmount = finalDiscountAmount || 0;
+  const finalCalculatedTotal = Math.max(0, totalAmount - couponDiscountAmount);
+
+  await sendEmail(
+    user.email,
+    'Your shop order confirmation',
+    'order-confirmation',
+    {
+      name: user.name,
+      cart,
+      totalAmount: finalCalculatedTotal,
+      trackingUrl,
+      coupon: {
+        code: appliedCouponCode,
+        discountAmount: couponDiscountAmount,
+      },
+    },
+  );
+
+  const sellerShops = await prisma.shop.findMany({
+    where: { id: { in: shopIds } },
+    select: {
+      id: true,
+      sellerId: true,
+      name: true,
+    },
+  });
+
+  for (const shop of sellerShops) {
+    await prisma.notification.create({
+      data: {
+        title: 'A new order received',
+        message: `You have received a new order for your shop: ${shop.name}`,
+        creatorId: userId,
+        receiverId: shop.sellerId,
+        redirect_Link: `${frontendBaseUrl}/seller/orders`,
+      },
+    });
+  }
+
+  await prisma.notification.create({
+    data: {
+      title: 'A new order received',
+      message: `A new order has been successfully placed by user ${user.name}`,
+      creatorId: userId,
+      receiverId: 'admin',
+      redirect_Link: `${frontendBaseUrl}/admin/orders`,
+    },
+  });
+
+  await redis.del(sessionKey);
+  return { created: true };
+};
+
 export const createPaymentIntent = async (
   req: Request,
   res: Response,
@@ -34,6 +257,7 @@ export const createPaymentIntent = async (
     });
     res.send({ clientSecret: paymentIntent.client_secret });
   } catch (error) {
+    console.error('Stripe createPaymentIntent error:', error);
     return next(error);
   }
 };
@@ -47,17 +271,14 @@ export const createPaymentSession = async (
     const { cart, shippingAddressId, coupon } = req.body;
     const userId = req.user?.id;
 
-    // 1. Validate user
     if (!userId) {
       throw new ValidationError('User not authenticated');
     }
 
-    // 2. Validate cart
     if (!Array.isArray(cart) || cart.length === 0) {
       throw new ValidationError('Cart is empty or invalid');
     }
 
-    // 3. Normalize cart
     const normalizedCart = cart
       .map((item: any) => ({
         id: item.id,
@@ -70,17 +291,14 @@ export const createPaymentSession = async (
 
     const normalizeCart = JSON.stringify(normalizedCart);
 
-    // 4. Get unique shop IDs
     const uniqueShopIds: string[] = [
       ...new Set<string>(normalizedCart.map((item) => item.shopId)),
     ];
 
-    // 5. Search for an existing payment session
     const keys = await redis.keys('payment:session:*');
 
     for (const key of keys) {
       const data = await redis.get(key);
-
       if (!data) continue;
 
       const session = JSON.parse(data);
@@ -97,7 +315,6 @@ export const createPaymentSession = async (
       }
     }
 
-    // 6. Get shops and seller Stripe accounts
     const shops = await prisma.shop.findMany({
       where: {
         id: {
@@ -115,28 +332,23 @@ export const createPaymentSession = async (
       },
     });
 
-    // 7. Validate shops
     if (shops.length !== uniqueShopIds.length) {
       throw new ValidationError('One or more shops do not exist');
     }
 
-    // 8. Prepare seller data
     const sellerData = shops.map((shop) => ({
       shopId: shop.id,
       sellerId: shop.sellerId,
       stripeId: shop.seller.stripeId,
     }));
 
-    // 9. Calculate total amount
     const totalAmount = normalizedCart.reduce(
       (total, item) => total + item.sale_price * item.quantity,
       0,
     );
 
-    // 10. Generate session ID
     const sessionId = randomUUID();
 
-    // 11. Prepare session data
     const sessionData = {
       userId,
       cart,
@@ -148,14 +360,12 @@ export const createPaymentSession = async (
       createdAt: new Date().toISOString(),
     };
 
-    // 12. Save session in Redis for 10 minutes
     await redis.setex(
       `payment:session:${sessionId}`,
       600,
       JSON.stringify(sessionData),
     );
 
-    // 13. Return session ID
     return res.status(200).json({
       sessionId,
     });
@@ -186,7 +396,7 @@ export const createOrder = async (
         signature,
         process.env.STRIPE_WEBHOOK_SECRET!,
       );
-    } catch (error) {
+    } catch {
       return res.status(400).json({
         message: 'Invalid Stripe signature',
       });
@@ -199,7 +409,6 @@ export const createOrder = async (
     }
 
     const paymentIntent = event.data.object as Stripe.PaymentIntent;
-
     const sessionId = paymentIntent.metadata.sessionId;
     const userId = paymentIntent.metadata.userId;
 
@@ -209,226 +418,89 @@ export const createOrder = async (
       });
     }
 
-    const sessionKey = `payment:session:${sessionId}`;
-    const sessionData = await redis.get(sessionKey);
+    const result = await fulfillOrdersFromSession({
+      sessionId,
+      userId,
+      paymentIntentId: paymentIntent.id,
+    });
 
-    if (!sessionData) {
+    if (result.missingSession) {
       return res.status(404).json({
         message: 'Payment session expired or missing',
       });
     }
 
-    const session = JSON.parse(sessionData);
-
-    const { cart, totalAmount, shippingAddressId, coupon } = session;
-
-    const user = await prisma.user.findUnique({
-      where: { id: userId },
-      select: {
-        id: true,
-        name: true,
-        email: true,
-      },
-    });
-
-    if (!user) {
+    if (result.missingUser) {
       return res.status(404).json({
         message: 'User not found',
       });
     }
 
-    const shopGroups = cart.reduce(
-      (groups: Record<string, any[]>, item: any) => {
-        if (!groups[item.shopId]) {
-          groups[item.shopId] = [];
-        }
-
-        groups[item.shopId].push(item);
-
-        return groups;
-      },
-      {},
-    );
-
-    let finalDiscountAmount = 0;
-    let appliedCouponCode = null;
-
-    if (coupon) {
-      const discountRecord = await prisma.discount_codes.findUnique({
-        where: { discountCode: coupon },
-      });
-
-      if (discountRecord) {
-        appliedCouponCode = discountRecord.discountCode;
-        const rawTotal = cart.reduce(
-          (sum: number, item: any) => sum + item.quantity * item.sale_price,
-          0,
-        );
-        if (discountRecord.discountType === 'percentage') {
-          finalDiscountAmount = (rawTotal * discountRecord.discountValue) / 100;
-        } else {
-          finalDiscountAmount = discountRecord.discountValue;
-        }
-      }
-    }
-
-    for (const shopId in shopGroups) {
-      const orderItems = shopGroups[shopId];
-      let orderTotal = orderItems.reduce(
-        (sum: number, product: any) =>
-          sum + product.quantity * product.sale_price,
-        0,
-      );
-
-      let shopDiscount = 0;
-      if (finalDiscountAmount > 0) {
-        shopDiscount = finalDiscountAmount / Object.keys(shopGroups).length;
-        orderTotal = Math.max(0, orderTotal - shopDiscount);
-      }
-
-      await prisma.orders.create({
-        data: {
-          userId,
-          shopId,
-          total: orderTotal,
-          shippingAddressId,
-          couponCode: appliedCouponCode,
-          discountAmount: shopDiscount > 0 ? shopDiscount : null,
-          status: 'Paid',
-          deliveryStatus: 'Ordered',
-          items: {
-            create: orderItems.map((item: any) => ({
-              productId: item.id,
-              quantity: item.quantity,
-              price: item.sale_price,
-              selectedOptions: item.selectedOptions || {},
-            })),
-          },
-        },
-      });
-
-      for (const item of orderItems) {
-        await prisma.products.update({
-          where: { id: item.id },
-          data: {
-            stock: {
-              decrement: item.quantity,
-            },
-            total_sales: {
-              increment: item.quantity,
-            },
-          },
-        });
-
-        await prisma.productAnalytics.upsert({
-          where: { productId: item.id },
-          create: {
-            productId: item.id,
-            shopId: shopId,
-            purchases: item.quantity,
-            lastViewedAt: new Date(),
-          },
-          update: {
-            purchases: {
-              increment: item.quantity,
-            },
-          },
-        });
-      }
-    }
-
-    const existingAnalytics = await prisma.userAnalytics.findUnique({
-      where: { userId },
-    });
-
-    const newActions = cart.map((item: any) => ({
-      productId: item.id,
-      shopId: item.shopId,
-      action: 'purchase',
-      timestamp: new Date().toISOString(),
-      quantity: item.quantity,
-    }));
-
-    if (existingAnalytics) {
-      const currentActions = Array.isArray(existingAnalytics.actions)
-        ? (existingAnalytics.actions as any[])
-        : [];
-
-      const updatedActions = [...currentActions, ...newActions];
-
-      await prisma.userAnalytics.update({
-        where: { userId },
-        data: {
-          lastVisited: new Date(),
-          actions: updatedActions,
-        },
-      });
-    } else {
-      await prisma.userAnalytics.create({
-        data: {
-          userId,
-          lastVisited: new Date(),
-          actions: newActions,
-        },
-      });
-    }
-
-    // Send order confirmation email
-    const trackingUrl = `${process.env.CLIENT_URL}/orders/tracking`;
-    const finalCalculatedTotal = Math.max(
-      0,
-      totalAmount - (finalDiscountAmount || 0),
-    );
-
-    await sendEmail(
-      user.email,
-      'Your shop order confirmation',
-      'order-confirmation',
-      {
-        name: user.name,
-        cart,
-        totalAmount: finalCalculatedTotal,
-        trackingUrl,
-      },
-    );
-
-    // Create notifications for sellers and admin
-    const createdShopIds = Object.keys(shopGroups);
-    const sellerShops = await prisma.shop.findMany({
-      where: { id: { in: createdShopIds } },
-      select: {
-        id: true,
-        sellerId: true,
-        name: true,
-      },
-    });
-
-    // Send notification to each seller involved in the order
-    for (const shop of sellerShops) {
-      await prisma.notification.create({
-        data: {
-          title: 'A new order received',
-          message: `You have received a new order for your shop: ${shop.name}`,
-          creatorId: userId,
-          receiverId: shop.sellerId,
-          redirect_Link: `${process.env.FRONTEND_URL}/seller/orders`,
-        },
-      });
-    }
-
-    // Send notification to admin
-    await prisma.notification.create({
-      data: {
-        title: 'A new order received',
-        message: `A new order has been successfully placed by user ${user.name}`,
-        creatorId: userId,
-        receiverId: 'admin',
-        redirect_Link: `${process.env.FRONTEND_URL}/admin/orders`,
-      },
-    });
-
-    await redis.del(sessionKey);
     return res.status(200).json({ received: true });
+  } catch (error) {
+    return next(error);
+  }
+};
+
+export const confirmOrder = async (
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) => {
+  try {
+    const userId = req.user?.id;
+    const { sessionId, paymentIntentId } = req.body;
+
+    if (!userId) {
+      throw new ValidationError('User not authenticated');
+    }
+
+    if (!sessionId || !paymentIntentId) {
+      throw new ValidationError('sessionId and paymentIntentId are required');
+    }
+
+    const intent = await stripe.paymentIntents.retrieve(paymentIntentId);
+    if (intent.status !== 'succeeded') {
+      return res.status(400).json({
+        success: false,
+        message: 'Payment has not succeeded',
+      });
+    }
+
+    if (
+      intent.metadata?.sessionId !== sessionId ||
+      intent.metadata?.userId !== userId
+    ) {
+      return res.status(403).json({
+        success: false,
+        message: 'Payment metadata mismatch',
+      });
+    }
+
+    const result = await fulfillOrdersFromSession({
+      sessionId,
+      userId,
+      paymentIntentId: intent.id,
+    });
+
+    if (result.missingSession) {
+      return res.status(404).json({
+        success: false,
+        message: 'Payment session expired or missing',
+      });
+    }
+
+    if (result.missingUser) {
+      return res.status(404).json({
+        success: false,
+        message: 'User not found',
+      });
+    }
+
+    return res.status(200).json({
+      success: true,
+      alreadyCreated: Boolean(result.alreadyCreated),
+    });
   } catch (error) {
     return next(error);
   }
@@ -529,71 +601,104 @@ export const getSellerOrder = async (
   }
 };
 
-export const getOrderDetails=async(req:Request,res:Response,next:NextFunction)=>{
-try{
-const orderId=(req.params.id) as string
-const order=await prisma.orders.findUnique({
-  where:{
-    id:orderId
-  },
-  include:{
-    items:true
-  }
-})
-if(!order){
-return next(new ValidationError("Order not found with the id"))
-}
-const shippingAddress=order.shippingAddressId?await prisma.address.findUnique(
-  {
-    where:{
-      id:order.shippingAddressId
+
+export const getOrderDetails = async (
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) => {
+  try {
+    const sellerId = req.seller?.id;
+    const orderId = req.params.id as string;
+
+    if (!sellerId) {
+      throw new ValidationError('Seller not found');
     }
-  }
-):null
-const coupon=order.couponCode?await prisma.discount_codes.findUnique(
-  {
-    where:{
-      discountCode:order.couponCode
+
+    const sellerShop = await prisma.shop.findUnique({
+      where: { sellerId },
+      select: { id: true },
+    });
+
+    if (!sellerShop) {
+      throw new ValidationError('Shop not found for this seller');
     }
-  }
-):null
-const productIds=order.items.map(item=>item.productId);
-//get all products using product id from order that you get using order id
-const products=await prisma.products.findMany({
-  where:{
-    id:{in:productIds}
-  }
-  ,select:{
-    id:true,
-    title:true,
-    images:true
-  }
-}) 
-const productMap=new Map(products.map(product=>[product.id,product]));
-const items=order.items.map(item=>({
-  ...item,
-  selectedOptions:item.selectedOptions,
-  product:productMap.get(item.productId)
-}))
-  return res.status(200).json({
+
+    const order = await prisma.orders.findFirst({
+      where: {
+        id: orderId,
+        shopId: sellerShop.id,
+      },
+      include: {
+        user: {
+          select: {
+            id: true,
+            name: true,
+            email: true,
+            avatar: true,
+          },
+        },
+        items: true,
+      },
+    });
+
+    if (!order) {
+      throw new ValidationError('Order not found');
+    }
+
+    const shippingAddress = order.shippingAddressId
+      ? await prisma.address.findUnique({
+          where: { id: order.shippingAddressId },
+        })
+      : null;
+
+    const coupon = order.couponCode
+      ? await prisma.discount_codes.findUnique({
+          where: { discountCode: order.couponCode },
+        })
+      : null;
+
+    const productIds = order.items.map((item) => item.productId);
+
+    const products = await prisma.products.findMany({
+      where: {
+        id: { in: productIds },
+      },
+      select: {
+        id: true,
+        title: true,
+        images: true,
+      },
+    });
+
+    const productMap = new Map(
+      products.map((product) => [product.id, product]),
+    );
+
+    const items = order.items.map((item) => ({
+      ...item,
+      product: productMap.get(item.productId) ?? null,
+    }));
+
+    return res.status(200).json({
       success: true,
-      order:{
+      order: {
         ...order,
         items,
         shippingAddress,
-        couponCode:coupon
+        couponCode: coupon,
       },
     });
-}
-catch (error) {
+  } catch (error) {
     return next(error);
   }
 };
 
+
 export const getUserOrders = async (
   req: Request,
   res: Response,
-  next: NextFunction
+  next: NextFunction,
 ) => {
   try {
     const userId = req.user?.id;
@@ -607,8 +712,8 @@ export const getUserOrders = async (
         userId,
       },
       include: {
-        items: true
-        },
+        items: true,
+      },
       orderBy: {
         createdAt: 'desc',
       },
@@ -617,6 +722,250 @@ export const getUserOrders = async (
     return res.status(200).json({
       success: true,
       orders,
+    });
+  } catch (error) {
+    return next(error);
+  }
+};
+
+export const getAdminOrders = async (
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) => {
+  try {
+    const orders = await prisma.orders.findMany({
+      include: {
+        user: {
+          select: {
+            id: true,
+            name: true,
+            email: true,
+            avatar: true,
+          },
+        },
+        shop: {
+          select: {
+            id: true,
+            name: true,
+          },
+        },
+      },
+      orderBy: {
+        createdAt: 'desc',
+      },
+    });
+
+    return res.status(200).json({
+      success: true,
+      orders,
+    });
+  } catch (error) {
+    return next(error);
+  }
+};
+
+export const sellerNotifications = async (
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) => {
+  try {
+    const sellerId = req.seller?.id;
+
+    if (!sellerId) {
+      throw new ValidationError('Seller Not Found');
+    }
+
+    const notifications = await prisma.notification.findMany({
+      where: {
+        receiverId: sellerId,
+      },
+      orderBy: {
+        createdAt: 'desc',
+      },
+    });
+
+    return res.status(200).json({
+      success: true,
+      notifications,
+    });
+  } catch (error) {
+    return next(error);
+  }
+};
+
+
+export const updateOrderDeliveryStatus = async (
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) => {
+  try {
+    const sellerId = req.seller?.id;
+    const orderId = req.params.id as string;
+    const { deliveryStatus } = req.body;
+
+    if (!sellerId) {
+      throw new ValidationError('Seller not found');
+    }
+
+    const allowedStatuses = [
+      'Ordered',
+      'Packed',
+      'Shipped',
+      'Out for Delivery',
+      'Delivered',
+    ];
+
+    if (!allowedStatuses.includes(deliveryStatus)) {
+      throw new ValidationError('Invalid delivery status');
+    }
+
+    const sellerShop = await prisma.shop.findUnique({
+      where: { sellerId },
+      select: { id: true },
+    });
+
+    if (!sellerShop) {
+      throw new ValidationError('Shop not found for this seller');
+    }
+
+    const order = await prisma.orders.findFirst({
+      where: {
+        id: orderId,
+        shopId: sellerShop.id,
+      },
+    });
+
+    if (!order) {
+      throw new ValidationError('Order not found');
+    }
+
+    const currentIndex = allowedStatuses.indexOf(order.deliveryStatus);
+    const newIndex = allowedStatuses.indexOf(deliveryStatus);
+
+    if (newIndex !== currentIndex + 1) {
+      throw new ValidationError(
+        'You can only move the order to the next delivery status',
+      );
+    }
+
+    const updatedOrder = await prisma.orders.update({
+      where: { id: orderId },
+      data: {
+        deliveryStatus,
+      },
+    });
+
+    return res.status(200).json({
+      success: true,
+      message: 'Delivery status updated successfully',
+      order: updatedOrder,
+    });
+  } catch (error) {
+    return next(error);
+  }
+};
+
+export const getSellerPayments = async (
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) => {
+  try {
+    const sellerId = req.seller?.id;
+
+    if (!sellerId) {
+      throw new ValidationError('Seller Not Found');
+    }
+
+    const sellerShop = await prisma.shop.findUnique({
+      where: { sellerId },
+      select: { id: true, name: true },
+    });
+
+    if (!sellerShop) {
+      throw new ValidationError('Shop not found for this seller');
+    }
+
+    const orders = await prisma.orders.findMany({
+      where: { shopId: sellerShop.id },
+      include: {
+        user: {
+          select: {
+            id: true,
+            name: true,
+            email: true,
+          },
+        },
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+
+    const platformFeeRate = 0.1;
+
+    const payments = orders.map((order) => {
+      const grossAmount = Number(order.total ?? 0);
+      const platformFee = Number((grossAmount * platformFeeRate).toFixed(2));
+      const sellerNetAmount = Number((grossAmount - platformFee).toFixed(2));
+
+      return {
+        id: order.id,
+        orderId: order.id,
+        buyerName: order.user?.name ?? 'Guest',
+        buyerEmail: order.user?.email ?? null,
+        method: 'Stripe',
+        paymentIntentId: order.paymentIntentId ?? null,
+        stripeSessionId: order.stripeSessionId ?? null,
+        grossAmount,
+        platformFee,
+        sellerNetAmount,
+        amount: sellerNetAmount,
+        status: order.status ?? 'Pending',
+        deliveryStatus: order.deliveryStatus ?? 'Ordered',
+        createdAt: order.createdAt,
+      };
+    });
+
+    const summary = payments.reduce(
+      (acc, payment) => {
+        const status = String(payment.status).toLowerCase();
+        const isPaid =
+          status === 'paid' ||
+          status === 'succeeded' ||
+          status === 'completed';
+
+        acc.totalGross += payment.grossAmount;
+        acc.totalFees += payment.platformFee;
+        acc.totalNet += payment.sellerNetAmount;
+
+        if (isPaid) {
+          acc.paidNet += payment.sellerNetAmount;
+          acc.paidCount += 1;
+        } else {
+          acc.pendingNet += payment.sellerNetAmount;
+          acc.pendingCount += 1;
+        }
+
+        return acc;
+      },
+      {
+        totalGross: 0,
+        totalFees: 0,
+        totalNet: 0,
+        paidNet: 0,
+        pendingNet: 0,
+        paidCount: 0,
+        pendingCount: 0,
+        transactionsCount: payments.length,
+      },
+    );
+
+    return res.status(200).json({
+      success: true,
+      summary,
+      payments,
     });
   } catch (error) {
     return next(error);

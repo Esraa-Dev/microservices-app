@@ -12,7 +12,7 @@ import { AuthError, ValidationError } from '@ecommerce/error-handler';
 import bcrypt from 'bcrypt';
 import jwt from 'jsonwebtoken';
 import Stripe from 'stripe';
-
+import { sendLog } from '@ecommerce/utils';
 const stripe = new Stripe(process.env.STRIPE_SECRET_KEY as string, {
   apiVersion: '2026-08-26.dahlia',
 });
@@ -212,6 +212,7 @@ export const verifyForgotPasswordOtp = async (
   }
 };
 
+
 export const refreshToken = async (
   req: Request,
   res: Response,
@@ -232,7 +233,7 @@ export const refreshToken = async (
       process.env.REFRESH_TOKEN_SECRET as string,
     ) as {
       id: string;
-      role: 'user' | 'seller';
+      role: 'user' | 'seller' | 'admin';
     };
 
     if (!decoded?.id || !decoded?.role) {
@@ -241,27 +242,23 @@ export const refreshToken = async (
 
     if (decoded.role === 'seller') {
       const seller = await prisma.seller.findUnique({
-        where: {
-          id: decoded.id,
-        },
+        where: { id: decoded.id },
       });
 
       if (!seller) {
         throw new AuthError('Seller not found.');
       }
 
-      const sellerAccessToken = jwt.sign(
+      const accessToken = jwt.sign(
         {
           id: seller.id,
           role: 'seller',
         },
         process.env.JWT_SECRET as string,
-        {
-          expiresIn: '15m',
-        },
+        { expiresIn: '15m' },
       );
 
-      res.cookie('seller_access_token', sellerAccessToken, {
+      res.cookie('seller_access_token', accessToken, {
         httpOnly: true,
         maxAge: 15 * 60 * 1000,
       });
@@ -273,24 +270,24 @@ export const refreshToken = async (
     }
 
     const user = await prisma.user.findUnique({
-      where: {
-        id: decoded.id,
-      },
+      where: { id: decoded.id },
     });
 
     if (!user) {
       throw new AuthError('User not found.');
     }
 
+    if (user.role !== decoded.role) {
+      throw new AuthError('Invalid user role.');
+    }
+
     const accessToken = jwt.sign(
       {
         id: user.id,
-        role: 'user',
+        role: decoded.role,
       },
       process.env.JWT_SECRET as string,
-      {
-        expiresIn: '15m',
-      },
+      { expiresIn: '15m' },
     );
 
     res.cookie('access_token', accessToken, {
@@ -300,16 +297,21 @@ export const refreshToken = async (
 
     return res.status(200).json({
       success: true,
-      message: 'User access token refreshed successfully',
+      message: `${decoded.role} access token refreshed successfully`,
     });
   } catch (error) {
     return next(error);
   }
 };
 
-export const getUser = (req: Request, res: Response, next: NextFunction) => {
+export const getUser = async (req: Request, res: Response, next: NextFunction) => {
   try {
     const user = req.user;
+    await sendLog(
+      'success',
+      `User data retrieved: ${user?.email ?? ''}`,
+      'auth-service',
+    );
     res.status(201).json({
       success: true,
       user,
@@ -851,6 +853,139 @@ export const deleteUserAddress = async (
     });
   }
   catch (error) {
+    return next(error);
+  }
+};
+
+
+export const adminLogin = async (
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) => {
+  try {
+    const { email, password } = req.body;
+
+    if (!email || !password) {
+      return next(new ValidationError('Email and password are required'));
+    }
+
+    const user = await prisma.user.findUnique({
+      where: { email },
+    });
+
+    if (!user) {
+      return next(new AuthError("User doesn't exist"));
+    }
+
+    if (!user.password) {
+      return next(new AuthError('User password is not available'));
+    }
+
+    const isMatch = await bcrypt.compare(password, user.password);
+
+    if (!isMatch) {
+      return next(new AuthError('Invalid email or password'));
+    }
+    const isAdmin = user.role === 'admin';
+
+    if (!isAdmin) {
+//       sendLog({
+// message: ` admin login failed for: ${email} not an admin`,
+//         source: 'admin-service',
+//       })
+      return next(new AuthError('Invalid access!'));
+    }
+
+
+    res.clearCookie('access_token');
+    res.clearCookie('refresh_token');
+
+    const accessToken = jwt.sign(
+      {
+        id: user.id,
+        role: 'admin',
+      },
+      process.env.JWT_SECRET as string,
+      {
+        expiresIn: '15m',
+      },
+    );
+
+    const refreshToken = jwt.sign(
+      {
+        id: user.id,
+        role: 'admin',
+      },
+      process.env.REFRESH_TOKEN_SECRET as string,
+      {
+        expiresIn: '7d',
+      },
+    );
+
+    res.cookie('access_token', accessToken, {
+      httpOnly: true,
+      maxAge: 15 * 60 * 1000,
+    });
+
+    res.cookie('refresh_token', refreshToken, {
+      httpOnly: true,
+      maxAge: 7 * 24 * 60 * 60 * 1000,
+    });
+
+    return res.status(200).json({
+      success: true,
+      message: 'Admin login successful',
+      user: {
+        id: user.id,
+        name: user.name,
+        email: user.email,
+      },
+    });
+  } catch (error) {
+    return next(error);
+  }
+};
+
+export const getAdmin = async (
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) => {
+  try {
+    const admin = await prisma.user.findUnique({
+      where: {
+        id: req.user?.id,
+      },
+    });
+
+    if (!admin || admin.role !== 'admin') {
+      return next(new AuthError('Admin not found.'));
+    }
+
+    return res.status(200).json({
+      success: true,
+      user: admin,
+    });
+  } catch (error) {
+    return next(error);
+  }
+};
+
+
+export const getLayoutData = async (
+  _req: Request,
+  res: Response,
+  next: NextFunction,
+) => {
+  try {
+    const layout = await prisma.site_config.findFirst();
+
+    return res.status(200).json({
+      success: true,
+      layout,
+    });
+  } catch (error) {
     return next(error);
   }
 };

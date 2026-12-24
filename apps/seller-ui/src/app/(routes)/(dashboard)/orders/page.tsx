@@ -1,4 +1,3 @@
-
 "use client";
 
 import axiosInstance from "@/utils/axiosInstance";
@@ -49,10 +48,9 @@ interface Order {
 // 2. Fetch Orders
 // ==========================================
 
+// Use /order/get-seller-orders so the gateway prefix (/api/order) is not duplicated
 const fetchOrders = async (): Promise<Order[]> => {
-  const res = await axiosInstance.get(
-    "/order/api/get-seller-orders"
-  );
+  const res = await axiosInstance.get("/order/get-seller-orders");
 
   return res.data.orders ?? [];
 };
@@ -62,27 +60,16 @@ const fetchOrders = async (): Promise<Order[]> => {
 // ==========================================
 
 const ordersTableFeatures = tableFeatures({
-  // Filtering
   columnFilteringFeature,
   globalFilteringFeature,
-
-  // Sorting
   rowSortingFeature,
-
-  // Pagination
   rowPaginationFeature,
-
-  // Row Models
   filteredRowModel: createFilteredRowModel(),
   sortedRowModel: createSortedRowModel(),
   paginatedRowModel: createPaginatedRowModel(),
-
-  // Filter Functions
   filterFns: {
     includesString: filterFn_includesString,
   },
-
-  // Sort Functions
   sortFns: {
     alphanumeric: sortFn_alphanumeric,
     text: sortFn_text,
@@ -99,10 +86,9 @@ const columnHelper = createColumnHelper<
 >();
 
 const orderColumns = columnHelper.columns([
-  // Order ID
+  // Shortened order identifier column
   columnHelper.accessor("id", {
     header: "Order ID",
-
     cell: (info) => (
       <span className="font-medium text-primary-text">
         #{info.getValue().slice(-6).toUpperCase()}
@@ -110,10 +96,9 @@ const orderColumns = columnHelper.columns([
     ),
   }),
 
-  // Buyer
+  // Buyer name with guest fallback
   columnHelper.accessor("user.name", {
     header: "Buyer",
-
     cell: (info) => (
       <span className="text-primary-text">
         {info.getValue() || "Guest"}
@@ -121,10 +106,9 @@ const orderColumns = columnHelper.columns([
     ),
   }),
 
-  // Status
+  // Order status badge
   columnHelper.accessor("status", {
     header: "Status",
-
     cell: (info) => (
       <span className="inline-flex items-center rounded-full border border-primary/20 bg-primary/10 px-3 py-1 text-xs font-medium capitalize text-primary">
         {info.getValue()}
@@ -132,10 +116,9 @@ const orderColumns = columnHelper.columns([
     ),
   }),
 
-  // Date
+  // Formatted creation date
   columnHelper.accessor("createdAt", {
     header: "Date",
-
     cell: (info) => {
       const date = new Date(info.getValue());
 
@@ -155,11 +138,10 @@ const orderColumns = columnHelper.columns([
     },
   }),
 
-  // Actions
+  // Action link to seller order details
   columnHelper.display({
     id: "actions",
     header: "Actions",
-
     cell: ({ row }) => (
       <Link
         href={`/order/${encodeURIComponent(row.original.id)}`}
@@ -177,10 +159,9 @@ const orderColumns = columnHelper.columns([
 // ==========================================
 
 export default function OrderPage() {
-  // Global Filter State
   const [globalFilter, setGlobalFilter] = useState("");
 
-  // Fetch Orders
+  // Fetch seller orders with TanStack Query
   const {
     data: orders = [],
     isLoading,
@@ -192,25 +173,17 @@ export default function OrderPage() {
     staleTime: 60 * 1000,
   });
 
-  // Create Table
+  // Configure table instance with global search and pagination
   const table = useTable({
     features: ordersTableFeatures,
-
     columns: orderColumns,
     data: orders,
-
     getRowId: (row) => row.id,
-
-    // Global Filtering
     state: {
       globalFilter,
     },
-
     onGlobalFilterChange: setGlobalFilter,
-
     globalFilterFn: "includesString",
-
-    // Initial Pagination
     initialState: {
       pagination: {
         pageIndex: 0,
@@ -219,10 +192,7 @@ export default function OrderPage() {
     },
   });
 
-  // ========================================
-  // Loading State
-  // ========================================
-
+  // Loading state
   if (isLoading) {
     return (
       <div className="flex min-h-60 items-center justify-center">
@@ -231,10 +201,7 @@ export default function OrderPage() {
     );
   }
 
-  // ========================================
-  // Error State
-  // ========================================
-
+  // Error state with retry action
   if (isError) {
     return (
       <div className="flex min-h-60 flex-col items-center justify-center gap-4 rounded-xl border border-border bg-surface p-8 text-center">
@@ -253,15 +220,10 @@ export default function OrderPage() {
     );
   }
 
-  // ========================================
-  // Main UI
-  // ========================================
-
   return (
     <section className="w-full space-y-5">
-
-      {/* Page Header */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      {/* Header row with vertically aligned search icon container and order count */}
+      <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h1 className="text-xl font-semibold text-primary-text">
             Orders
@@ -272,46 +234,46 @@ export default function OrderPage() {
           </p>
         </div>
 
-        <span className="rounded-lg bg-primary/10 px-3 py-2 text-sm font-medium text-primary">
-          {orders.length} Orders
-        </span>
+        <div className="flex flex-wrap items-center gap-3">
+          {/* Global Search Input with vertical icon stack */}
+          <div className="relative flex h-11 w-64 items-center rounded-lg border border-border bg-background transition-colors focus-within:border-primary sm:w-80">
+            <div className="pointer-events-none flex h-full flex-col items-center justify-center gap-0.5 pl-3 pr-2 text-muted-text">
+              <Search size={16} className="rotate-90" />
+            </div>
+
+            <input
+              type="search"
+              value={globalFilter}
+              onChange={(e) => setGlobalFilter(e.target.value)}
+              placeholder="Search orders..."
+              aria-label="Search orders"
+              className="h-full w-full bg-transparent pr-9 text-sm text-primary-text outline-none placeholder:text-muted-text"
+            />
+
+            {globalFilter && (
+              <button
+                type="button"
+                onClick={() => setGlobalFilter("")}
+                aria-label="Clear search"
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-text transition-colors hover:text-primary"
+              >
+                <X size={16} />
+              </button>
+            )}
+          </div>
+
+          {/* Orders count badge */}
+          <span className="flex h-11 items-center rounded-lg bg-primary/10 px-3 text-sm font-medium text-primary">
+            {orders.length} Orders
+          </span>
+        </div>
       </div>
 
-      {/* Global Search */}
-      <div className="relative w-full max-w-sm">
-        <Search
-          size={18}
-          className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-text"
-        />
-
-        <input
-          type="search"
-          value={globalFilter}
-          onChange={(e) => setGlobalFilter(e.target.value)}
-          placeholder="Search orders..."
-          aria-label="Search orders"
-          className="w-full rounded-lg border border-border bg-background py-3 pl-10 pr-10 text-sm text-primary-text outline-none transition-colors placeholder:text-muted-text focus:border-primary"
-        />
-
-        {globalFilter && (
-          <button
-            type="button"
-            onClick={() => setGlobalFilter("")}
-            aria-label="Clear search"
-            className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-text transition-colors hover:text-primary"
-          >
-            <X size={16} />
-          </button>
-        )}
-      </div>
-
-      {/* Table Container */}
+      {/* Orders Table Container */}
       <div className="overflow-hidden rounded-xl border border-border bg-background">
-
         <div className="overflow-x-auto">
           <table className="w-full min-w-[700px] text-left text-sm">
-
-            {/* Table Header */}
+            {/* Table Headers with sorting toggles */}
             <thead className="bg-surface">
               {table.getHeaderGroups().map((headerGroup) => (
                 <tr
@@ -326,7 +288,6 @@ export default function OrderPage() {
                     >
                       {header.isPlaceholder ? null : (
                         <div className="flex items-center gap-2">
-
                           {header.column.getCanSort() ? (
                             <button
                               type="button"
@@ -351,7 +312,6 @@ export default function OrderPage() {
                           ) : (
                             <table.FlexRender header={header} />
                           )}
-
                         </div>
                       )}
                     </th>
@@ -359,45 +319,46 @@ export default function OrderPage() {
                 </tr>
               ))}
             </thead>
-<tbody>
-  {table.getRowModel().rows.map((row) => (
-    <tr
-      key={row.id}
-      className="border-b border-border transition-colors last:border-0 hover:bg-surface"
-    >
-      {row.getAllCells().map((cell) => (
-        <td key={cell.id} className="whitespace-nowrap px-5 py-4">
-          <table.FlexRender cell={cell} />
-        </td>
-      ))}
-    </tr>
-  ))}
 
-  {table.getRowModel().rows.length === 0 && (
-    <tr>
-      <td
-        colSpan={orderColumns.length}
-        className="px-5 py-16 text-center"
-      >
-        <p className="font-medium text-primary-text">
-          {globalFilter ? "No matching orders found" : "No orders yet"}
-        </p>
-        <p className="mt-1 text-sm text-secondary-text">
-          {globalFilter
-            ? "Try a different search term."
-            : "Your orders will appear here."}
-        </p>
-      </td>
-    </tr>
-  )}
-</tbody>
+            {/* Table Body */}
+            <tbody>
+              {table.getRowModel().rows.map((row) => (
+                <tr
+                  key={row.id}
+                  className="border-b border-border transition-colors last:border-0 hover:bg-surface"
+                >
+                  {row.getAllCells().map((cell) => (
+                    <td key={cell.id} className="whitespace-nowrap px-5 py-4">
+                      <table.FlexRender cell={cell} />
+                    </td>
+                  ))}
+                </tr>
+              ))}
 
+              {/* Empty state row */}
+              {table.getRowModel().rows.length === 0 && (
+                <tr>
+                  <td
+                    colSpan={orderColumns.length}
+                    className="px-5 py-16 text-center"
+                  >
+                    <p className="font-medium text-primary-text">
+                      {globalFilter ? "No matching orders found" : "No orders yet"}
+                    </p>
+                    <p className="mt-1 text-sm text-secondary-text">
+                      {globalFilter
+                        ? "Try a different search term."
+                        : "Your orders will appear here."}
+                    </p>
+                  </td>
+                </tr>
+              )}
+            </tbody>
           </table>
         </div>
 
-        {/* Pagination */}
+        {/* Pagination Controls */}
         <div className="flex flex-wrap items-center justify-between gap-4 border-t border-border px-5 py-4">
-
           <p className="text-sm text-secondary-text">
             Page{" "}
             <span className="font-medium text-primary-text">
@@ -410,7 +371,6 @@ export default function OrderPage() {
           </p>
 
           <div className="flex items-center gap-2">
-
             <button
               type="button"
               onClick={() => table.previousPage()}
@@ -430,10 +390,8 @@ export default function OrderPage() {
             >
               <ChevronRight size={18} />
             </button>
-
           </div>
         </div>
-
       </div>
     </section>
   );

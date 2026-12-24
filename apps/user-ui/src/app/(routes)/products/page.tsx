@@ -1,3 +1,4 @@
+
 'use client';
 
 import React, { useEffect, useState } from 'react';
@@ -5,7 +6,7 @@ import ProductCard from '@/shared/components/cards/product-card';
 import axiosInstance from '@/utils/axiosInstance';
 import { useQuery } from '@tanstack/react-query';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { Range, getTrackBackground } from 'react-range';
 
 const MIN = 0;
@@ -31,15 +32,53 @@ const SIZES = ['XS', 'S', 'M', 'L', 'XL', 'XXL', 'XXXL'];
 
 const ProductsPage = () => {
   const router = useRouter();
+  const searchParams = useSearchParams();
 
-  const [selectedSize, setSelectedSize] = useState<string[]>([]);
-  const [selectedColor, setSelectedColor] = useState<string[]>([]);
-  const [selectedCategories, setSelectedCategories] = useState<string[]>([]);
-  const [priceRange, setPriceRange] = useState([MIN, MAX]);
-  const [tempPriceRange, setTempPriceRange] = useState([MIN, MAX]);
-  const [page, setPage] = useState(1);
+  // Search parameters coming from the Header
+  const searchTerm = searchParams.get('q')?.trim() ?? '';
 
-  const { data: categoriesData, isLoading: categoriesLoading } = useQuery({
+  const initialCategory = searchParams.get('category');
+  const initialCategories = searchParams.get('categories');
+
+  const [selectedSize, setSelectedSize] = useState<string[]>(() => {
+    return searchParams.get('sizes')?.split(',').filter(Boolean) ?? [];
+  });
+
+  const [selectedColor, setSelectedColor] = useState<string[]>(() => {
+    return searchParams.get('colors')?.split(',').filter(Boolean) ?? [];
+  });
+
+  const [selectedCategories, setSelectedCategories] = useState<string[]>(() => {
+    if (initialCategories) {
+      return initialCategories.split(',').filter(Boolean);
+    }
+
+    return initialCategory ? [initialCategory] : [];
+  });
+
+  const [priceRange, setPriceRange] = useState<number[]>(() => {
+    const value = searchParams.get('priceRange');
+
+    if (!value) return [MIN, MAX];
+
+    const parsed = value.split(',').map(Number);
+
+    return parsed.length === 2 && parsed.every(Number.isFinite)
+      ? parsed
+      : [MIN, MAX];
+  });
+
+  const [tempPriceRange, setTempPriceRange] = useState<number[]>(priceRange);
+
+  const [page, setPage] = useState(() => {
+    return Math.max(1, Number(searchParams.get('page')) || 1);
+  });
+
+  // Fetch available categories
+  const {
+    data: categoriesData,
+    isLoading: categoriesLoading,
+  } = useQuery({
     queryKey: ['categories'],
     queryFn: async () => {
       const res = await axiosInstance.get('/products/get-categories');
@@ -48,37 +87,44 @@ const ProductsPage = () => {
     staleTime: 1000 * 60 * 5,
   });
 
-  const categories = Array.isArray(categoriesData)
-    ? categoriesData
-    : (categoriesData?.categories ?? []);
+  const categories = Array.isArray(categoriesData?.categories)
+    ? categoriesData.categories
+    : [];
 
+  // Category filter
   const toggleCategory = (category: string) => {
     setSelectedCategories((prev) =>
       prev.includes(category)
         ? prev.filter((item) => item !== category)
         : [...prev, category],
     );
+
     setPage(1);
   };
 
+  // Color filter
   const toggleColor = (color: string) => {
     setSelectedColor((prev) =>
       prev.includes(color)
         ? prev.filter((item) => item !== color)
         : [...prev, color],
     );
+
     setPage(1);
   };
 
+  // Size filter
   const toggleSize = (size: string) => {
     setSelectedSize((prev) =>
       prev.includes(size)
         ? prev.filter((item) => item !== size)
         : [...prev, size],
     );
+
     setPage(1);
   };
 
+  // Fetch products using search and all selected filters
   const {
     data: productsData,
     isLoading: productsLoading,
@@ -87,6 +133,7 @@ const ProductsPage = () => {
     queryKey: [
       'filtered-products',
       page,
+      searchTerm,
       selectedColor,
       selectedSize,
       selectedCategories,
@@ -98,12 +145,16 @@ const ProductsPage = () => {
       query.set('page', page.toString());
       query.set('limit', LIMIT.toString());
 
+      if (searchTerm) {
+        query.set('q', searchTerm);
+      }
+
       if (selectedColor.length > 0) {
-        query.set('color', selectedColor.join(','));
+        query.set('colors', selectedColor.join(','));
       }
 
       if (selectedSize.length > 0) {
-        query.set('size', selectedSize.join(','));
+        query.set('sizes', selectedSize.join(','));
       }
 
       if (selectedCategories.length > 0) {
@@ -122,31 +173,43 @@ const ProductsPage = () => {
   });
 
   const products = productsData?.products ?? [];
-  const totalPages = productsData?.totalPages ?? 1;
+  const totalPages = productsData?.pagination?.totalPages ?? 1;
+  const totalProducts = productsData?.pagination?.total ?? products.length;
 
+  // Keep URL synchronized with the selected filters
   useEffect(() => {
     const params = new URLSearchParams();
 
-    params.set('priceRange', priceRange.join(','));
-
-    if (selectedColor.length > 0) {
-      params.set('color', selectedColor.join(','));
-    }
-
-    if (selectedSize.length > 0) {
-      params.set('size', selectedSize.join(','));
+    if (searchTerm) {
+      params.set('q', searchTerm);
     }
 
     if (selectedCategories.length > 0) {
       params.set('categories', selectedCategories.join(','));
     }
 
+    if (selectedColor.length > 0) {
+      params.set('colors', selectedColor.join(','));
+    }
+
+    if (selectedSize.length > 0) {
+      params.set('sizes', selectedSize.join(','));
+    }
+
+    if (priceRange[0] !== MIN || priceRange[1] !== MAX) {
+      params.set('priceRange', priceRange.join(','));
+    }
+
     if (page > 1) {
       params.set('page', page.toString());
     }
 
-    router.replace(`/products?${params.toString()}`, { scroll: false });
+    const queryString = params.toString();
+    const newUrl = queryString ? `/products?${queryString}` : '/products';
+
+    router.replace(newUrl, { scroll: false });
   }, [
+    searchTerm,
     priceRange,
     selectedColor,
     selectedSize,
@@ -155,6 +218,7 @@ const ProductsPage = () => {
     router,
   ]);
 
+  // Reset all filters but preserve the search term
   const resetFilters = () => {
     setSelectedCategories([]);
     setSelectedColor([]);
@@ -166,6 +230,7 @@ const ProductsPage = () => {
 
   return (
     <section className="page-container py-8 sm:py-10">
+      {/* Page Header */}
       <div className="mb-8 flex flex-col gap-3 border-b border-border pb-6">
         <div className="flex items-center gap-2 text-sm">
           <Link
@@ -177,24 +242,31 @@ const ProductsPage = () => {
 
           <span className="text-muted-text">/</span>
 
-          <span className="font-medium text-primary-text">All Products</span>
+          <span className="font-medium text-primary-text">
+            All Products
+          </span>
         </div>
 
         <div>
           <h1 className="text-2xl font-semibold tracking-tight text-primary-text sm:text-3xl">
-            All Products
+            {searchTerm ? `Search results for "${searchTerm}"` : 'All Products'}
           </h1>
 
           <p className="mt-2 text-sm text-secondary-text sm:text-base">
-            Explore our collection and find the perfect products for you.
+            {searchTerm
+              ? 'Explore products matching your search.'
+              : 'Explore our collection and find the perfect products for you.'}
           </p>
         </div>
       </div>
 
       <div className="flex flex-col gap-8 lg:flex-row">
+        {/* Filters Sidebar */}
         <aside className="h-fit w-full rounded-xl border border-border bg-background p-5 lg:w-1/4">
           <div className="mb-6 flex items-center justify-between">
-            <h2 className="text-lg font-semibold text-primary-text">Filters</h2>
+            <h2 className="text-lg font-semibold text-primary-text">
+              Filters
+            </h2>
 
             <button
               type="button"
@@ -205,6 +277,7 @@ const ProductsPage = () => {
             </button>
           </div>
 
+          {/* Price Range */}
           <div className="border-b border-border pb-6">
             <h3 className="mb-5 font-semibold text-primary-text">
               Price Range
@@ -242,36 +315,39 @@ const ProductsPage = () => {
               )}
             />
 
-           <div className="mt-5 flex items-center justify-between text-sm">
-  <span className="rounded-md border border-border px-3 py-2 font-medium text-primary-text">
-    ${tempPriceRange[0]}
-  </span>
+            <div className="mt-5 flex items-center justify-between text-sm">
+              <span className="rounded-md border border-border px-3 py-2 font-medium text-primary-text">
+                ${tempPriceRange[0]}
+              </span>
 
-  <span className="text-secondary-text">To</span>
+              <span className="text-secondary-text">To</span>
 
-  <span className="rounded-md border border-border px-3 py-2 font-medium text-primary-text">
-    ${tempPriceRange[1]}
-  </span>
-</div>
+              <span className="rounded-md border border-border px-3 py-2 font-medium text-primary-text">
+                ${tempPriceRange[1]}
+              </span>
+            </div>
 
-<button
-  type="button"
-  onClick={() => {
-    setPriceRange([...tempPriceRange]);
-    setPage(1);
-  }}
-  disabled={
-    priceRange[0] === tempPriceRange[0] &&
-    priceRange[1] === tempPriceRange[1]
-  }
-  className="mt-4 w-full rounded-lg bg-primary px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-primary-hover disabled:cursor-not-allowed disabled:opacity-50"
->
-  Apply Price
-</button>
+            <button
+              type="button"
+              onClick={() => {
+                setPriceRange([...tempPriceRange]);
+                setPage(1);
+              }}
+              disabled={
+                priceRange[0] === tempPriceRange[0] &&
+                priceRange[1] === tempPriceRange[1]
+              }
+              className="mt-4 w-full rounded-lg bg-primary px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-primary-hover disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              Apply Price
+            </button>
           </div>
 
+          {/* Categories */}
           <div className="border-b border-border py-6">
-            <h3 className="mb-4 font-semibold text-primary-text">Categories</h3>
+            <h3 className="mb-4 font-semibold text-primary-text">
+              Categories
+            </h3>
 
             {categoriesLoading ? (
               <p className="text-sm text-secondary-text">
@@ -279,7 +355,7 @@ const ProductsPage = () => {
               </p>
             ) : categories.length > 0 ? (
               <ul className="flex flex-col gap-3">
-                {categories.map((category: any) => (
+                {categories.map((category: string) => (
                   <li key={category}>
                     <label className="flex cursor-pointer items-center gap-3 text-sm text-secondary-text transition-colors hover:text-primary-text">
                       <input
@@ -301,8 +377,11 @@ const ProductsPage = () => {
             )}
           </div>
 
+          {/* Colors */}
           <div className="border-b border-border py-6">
-            <h3 className="mb-4 font-semibold text-primary-text">Colors</h3>
+            <h3 className="mb-4 font-semibold text-primary-text">
+              Colors
+            </h3>
 
             <div className="flex flex-col gap-3">
               {COLORS.map((color) => {
@@ -319,11 +398,9 @@ const ProductsPage = () => {
                         style={{ backgroundColor: color.code }}
                       />
 
-                      <div className="flex flex-col">
-                        <span className="text-sm font-medium text-primary-text">
-                          {color.name}
-                        </span>
-                      </div>
+                      <span className="text-sm font-medium text-primary-text">
+                        {color.name}
+                      </span>
                     </div>
 
                     <input
@@ -338,8 +415,11 @@ const ProductsPage = () => {
             </div>
           </div>
 
+          {/* Sizes */}
           <div className="py-6">
-            <h3 className="mb-4 font-semibold text-primary-text">Sizes</h3>
+            <h3 className="mb-4 font-semibold text-primary-text">
+              Sizes
+            </h3>
 
             <div className="flex flex-wrap gap-2">
               {SIZES.map((size) => {
@@ -364,6 +444,7 @@ const ProductsPage = () => {
           </div>
         </aside>
 
+        {/* Products Section */}
         <div className="min-w-0 flex-1">
           <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
             <div>
@@ -372,7 +453,7 @@ const ProductsPage = () => {
               </h2>
 
               <p className="mt-1 text-sm text-secondary-text">
-                {products.length} products found
+                {totalProducts} products found
               </p>
             </div>
           </div>
@@ -407,6 +488,7 @@ const ProductsPage = () => {
                 ))}
               </div>
 
+              {/* Pagination */}
               {totalPages > 1 && (
                 <div className="mt-10 flex flex-wrap items-center justify-center gap-2">
                   <button
@@ -454,7 +536,9 @@ const ProductsPage = () => {
               </h3>
 
               <p className="mt-2 text-sm text-secondary-text">
-                Try changing your filters to find more products.
+                {searchTerm
+                  ? `No products match "${searchTerm}". Try another search or change your filters.`
+                  : 'Try changing your filters to find more products.'}
               </p>
 
               <button

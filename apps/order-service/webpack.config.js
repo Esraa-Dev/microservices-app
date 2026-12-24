@@ -23,7 +23,11 @@ module.exports = {
       '@ecommerce/redis': join(__dirname, '../../packages/libs/redis/index.ts'),
       '@ecommerce/middleware': join(
         __dirname,
-        '../../packages/middleware/index.ts',
+        '../../packages/middleware/index.ts', 
+      ),
+      '@ecommerce/utils': join(
+      __dirname,
+      '../../packages/utils/index.ts'
       ),
     },
   },

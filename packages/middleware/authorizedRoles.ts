@@ -29,3 +29,17 @@ export const isUser = (
 
   next();
 };
+
+export const isAdmin = (
+  req: Request,
+  res: Response,
+  next: NextFunction
+) => {
+  if (req.role !== UserRole.admin) {
+    return next(
+      new AuthError("Access denied. Admin only.")
+    );
+  }
+
+  next();
+};

@@ -22,7 +22,7 @@ const ShopCard = ({ shop }: { shop: ShopCardData }) => {
   return (
     <article className="group overflow-hidden rounded-2xl border border-border bg-background transition-all duration-300 hover:border-primary/40 hover:shadow-lg hover:shadow-primary/5">
       <Link
-        href={`/shops/${shop.id}`}
+        href={`/shop/${shop.id}`}
         className="block"
       >
         <div className="relative h-44 overflow-hidden bg-surface">

@@ -20,11 +20,11 @@
     ],
     "paths": {
       "@/*": ["./src/*"],
-      "@ecommerce/kafka": ["../../packages/utils/kafka/index.ts"]
+      "@ecommerce/utils": ["../../packages/utils/index.ts"]
     },
     "outDir": "dist",
     "rootDir": "../../",
-        "tsBuildInfoFile": "dist/tsconfig.tsbuildinfo"
+    "tsBuildInfoFile": "dist/tsconfig.tsbuildinfo"
   },
   "include": [
     "src/**/*.ts",
@@ -46,5 +46,6 @@
     "src/**/*.spec.ts",
     "src/**/*.test.ts",
     ".next"
-  ]
+  ],
+  "references": []
 }

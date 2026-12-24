@@ -7,7 +7,12 @@
     "rootDir": "../..",
     "tsBuildInfoFile": "dist/tsconfig.app.tsbuildinfo"
   },
-  "include": ["src/**/*.ts", "../../packages/**/*.ts", "src/swagger.js"],
+  "include": [
+    "src/**/*.ts",
+    "../../packages/**/*.ts",
+    "src/swagger.js",
+    "../chatting-service/src/utils/message.redis.ts"
+  ],
   "exclude": [
     "out-tsc",
     "dist",
@@ -22,6 +27,9 @@
   "references": [
     {
       "path": "../../packages/middleware"
+    },
+    {
+      "path": "../../packages/utils"
     },
     {
       "path": "../../packages/error-handler"

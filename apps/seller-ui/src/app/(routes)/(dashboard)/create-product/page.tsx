@@ -64,7 +64,7 @@ const { register, control, watch, setValue, handleSubmit, formState: { errors } 
     queryKey: ["categories"],
     queryFn: async () => {
       try {
-        const res = await axiosInstance.get("/get-categories");
+        const res = await axiosInstance.get("/products/get-categories");
         console.log("Fetched categories:", res);
         return res.data;
       } catch (error) {
@@ -94,7 +94,7 @@ const { register, control, watch, setValue, handleSubmit, formState: { errors } 
   const onSubmit = async (formData: any) => {
     try {
       setLoading(true);
-      await axiosInstance.post("/create-product", formData);
+      await axiosInstance.post("/products/create-product", formData);
       toast.success("Product created successfully!");
       router.push("/all-products");
     } catch (error: any) {
@@ -152,7 +152,7 @@ const { register, control, watch, setValue, handleSubmit, formState: { errors } 
       const imageToDelete = updatedImages[index];
 
       if (imageToDelete && typeof imageToDelete === "object") {
-        await axiosInstance.delete("/product/api/delete-product-image", {
+        await axiosInstance.delete("/products/delete-product-image", {
           data: { fileId: imageToDelete.fileId },
         });
       }
